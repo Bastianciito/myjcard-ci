@@ -30,7 +30,7 @@ build() {
 
 publish() {
   PATH="$root/tests/fixtures/bin:$PATH" "$root/images/publish.sh" \
-    "$work/clean-image" "$work/sbom.json" "$@" >"$work/publish.log" 2>&1
+    "${LAYOUT:-$work/clean-image}" "$work/sbom.json" "$@" >"$work/publish.log" 2>&1
 }
 
 expect_refusal() {
@@ -102,6 +102,8 @@ jq --exit-status '.spdxVersion' "$work/sbom.json" >/dev/null || fail "the SBOM i
 pass wp007_clean_image_builds_scans_and_gets_an_sbom
 sbom_sha256="$(shasum -a 256 "$work/sbom.json" | cut -d ' ' -f 1)"
 
+image_sha256="$("$root/images/content_hash.py" "$work/clean-image")"
+
 build vulnerable-image
 hostile="$work/hostile"
 mkdir "$hostile"
@@ -134,26 +136,49 @@ grep -q 'DS-0002' "$work/scan.log" || { tail -n 20 "$work/scan.log" >&2; fail "t
 pass wp007_configuration_scan_ignores_the_configuration_of_the_caller
 
 expect_refusal wp007_image_that_was_not_scanned_is_refused "not the one that was scanned" \
-  "$repository" 1.2.3 "sha256:$(printf '0%.0s' {1..64})" "$sbom_sha256"
+  "$repository" 1.2.3 "sha256:$(printf '0%.0s' {1..64})" "$image_sha256" "$sbom_sha256"
 expect_refusal wp007_sbom_of_another_scan_is_refused "not the one of the scan" \
-  "$repository" 1.2.3 "$digest" "$(printf '0%.0s' {1..64})"
+  "$repository" 1.2.3 "$digest" "$image_sha256" "$(printf '0%.0s' {1..64})"
 RUN_REVISION=1111111 expect_refusal wp007_image_of_another_commit_is_refused "commit of this run" \
-  "$repository" 1.2.3 "$digest" "$sbom_sha256"
+  "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
 FAKE_GH_POSITION=diverged expect_refusal wp007_commit_outside_main_is_refused "is not on main" \
-  "$repository" 1.2.3 "$digest" "$sbom_sha256"
-expect_refusal wp007_version_that_is_not_semver_is_refused "not a SemVer version" "$repository" latest "$digest" "$sbom_sha256"
+  "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
+expect_refusal wp007_version_that_is_not_semver_is_refused "not a SemVer version" "$repository" latest "$digest" "$image_sha256" "$sbom_sha256"
 SOURCE_REF=refs/heads/feature expect_refusal wp007_other_branches_are_refused "from main only" \
-  "$repository" 1.2.3 "$digest" "$sbom_sha256"
+  "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
+
+python3 "$root/tests/decoy_layout.py" "$work/vulnerable-image" "$work/clean-image" "$work/decoy-scanned" "$work/decoy-swapped"
+trivy image --config "$root/policy/trivy.yaml" --input "$work/decoy-scanned" --scanners vuln \
+  --ignore-unfixed --skip-version-check --no-progress >"$work/scan.log" 2>&1 ||
+  { tail -n 20 "$work/scan.log" >&2; fail "the decoy no longer deceives the scanner, so this test proves nothing"; }
+decoy_digest="$(jq --raw-output '.manifests[0].digest' "$work/decoy-scanned/index.json")"
+for copy in decoy-scanned decoy-swapped; do
+  if "$root/images/digest.py" "$work/$copy" >/dev/null 2>"$work/digest.log"; then
+    fail "$copy was accepted"
+  fi
+  grep -qF "repeats a key" "$work/digest.log" || { cat "$work/digest.log" >&2; fail "$copy failed for another reason"; }
+done
+pass wp007_manifest_with_a_decoy_layer_is_refused
+scanned_sha256="$("$root/images/content_hash.py" "$work/decoy-scanned")"
+LAYOUT="$work/decoy-swapped" expect_refusal wp007_image_swapped_after_the_scan_is_refused_before_it_is_read \
+  "files are not the ones that were scanned" "$repository" 1.2.3 "$decoy_digest" "$scanned_sha256" "$sbom_sha256"
+
+cp -R "$work/clean-image" "$work/touched-image"
+printf '\n' >>"$work/touched-image/index.json"
+"$root/images/digest.py" "$work/touched-image" "$digest" >/dev/null || fail "the changed copy is not a valid image"
+LAYOUT="$work/touched-image" expect_refusal wp007_any_changed_file_is_refused_even_when_the_digest_matches \
+  "files are not the ones that were scanned" "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
+
 [[ "$(curl --silent "http://$address/v2/_catalog" | jq '.repositories | length')" == 0 ]] ||
   fail "a refused image reached the registry"
 pass wp007_refused_images_never_reach_the_registry
 
-FAKE_COSIGN_FAILS_ON=verify expect_refusal wp007_unverified_signature_stops_the_release "" "$repository" 1.2.3 "$digest" "$sbom_sha256"
+FAKE_COSIGN_FAILS_ON=verify expect_refusal wp007_unverified_signature_stops_the_release "" "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
 ! crane digest "$repository:1.2.3" >/dev/null 2>&1 || fail "an image without a verified signature got a version"
 pass wp007_unsigned_image_gets_no_version
 
 : >"$FAKE_COSIGN_LOG"
-publish "$repository" 1.2.3 "$digest" "$sbom_sha256" || { cat "$work/publish.log" >&2; fail "a signed image was not published"; }
+publish "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256" || { cat "$work/publish.log" >&2; fail "a signed image was not published"; }
 [[ "$(crane digest "$repository:1.2.3")" == "$digest" ]] || fail "the version does not point to the scanned digest"
 [[ "$(cut -d ' ' -f 1,2 "$FAKE_COSIGN_LOG" | paste -s -d , -)" == \
   "sign untagged,attest untagged,verify untagged,verify-attestation untagged" ]] ||
@@ -162,7 +187,7 @@ publish "$repository" 1.2.3 "$digest" "$sbom_sha256" || { cat "$work/publish.log
 pass wp007_image_is_signed_by_digest_before_it_gets_a_version
 
 expect_refusal wp007_published_versions_are_immutable "already exists" \
-  "$repository" 1.2.3 "$digest" "$sbom_sha256"
+  "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
 expect_plan wp007_published_release_is_not_published_again "publish=false,version=1.2.3" ""
 
 scan_published || { cat "$work/published.log" >&2; fail "a clean published image does not pass"; }

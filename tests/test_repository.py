@@ -50,7 +50,20 @@ def test_wp007_the_publish_job_runs_only_after_the_scan() -> None:
     call = yaml.safe_load((ROOT / ".github/workflows/image-build.yml").read_text())[True]
     outputs = call["workflow_call"]["outputs"]
     assert outputs["digest"]["value"] == "${{ jobs.scan.outputs.digest }}"
+    assert outputs["image-sha256"]["value"] == "${{ jobs.scan.outputs.image-sha256 }}"
     assert outputs["sbom-sha256"]["value"] == "${{ jobs.scan.outputs.sbom-sha256 }}"
+
+
+def test_wp007_the_publish_job_receives_every_hash_of_the_scan() -> None:
+    publish = yaml.safe_load((ROOT / ".github/workflows/image-publish.yml").read_text())["jobs"]
+    step = publish["publish"]["steps"][-1]
+    for variable, output in {
+        "DIGEST": "digest",
+        "IMAGE_SHA256": "image-sha256",
+        "SBOM_SHA256": "sbom-sha256",
+    }.items():
+        assert step["env"][variable] == f"${{{{ needs.build.outputs.{output} }}}}"
+    assert '"$DIGEST" "$IMAGE_SHA256" "$SBOM_SHA256"' in step["run"]
 
 
 def test_wp007_the_job_that_signs_installs_only_two_tools() -> None:

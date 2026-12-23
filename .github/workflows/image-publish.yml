@@ -69,6 +69,7 @@ jobs:
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
+          IMAGE_SHA256: ${{ needs.build.outputs.image-sha256 }}
           REGISTRY_TOKEN: ${{ github.token }}
           RUN_REVISION: ${{ github.sha }}
           SBOM_SHA256: ${{ needs.build.outputs.sbom-sha256 }}
@@ -82,4 +83,4 @@ jobs:
           export SIGNER_IDENTITY_REGEXP="$workflow@[0-9a-f]{40}$"
           "$MYJCARD_CI/images/with-registry.sh" "$MYJCARD_CI/images/publish.sh" \
             "$RUNNER_TEMP/layout" "$RUNNER_TEMP/sbom/sbom.spdx.json" \
-            "ghcr.io/${GITHUB_REPOSITORY,,}" "$VERSION" "$DIGEST" "$SBOM_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"
+            "ghcr.io/${GITHUB_REPOSITORY,,}" "$VERSION" "$DIGEST" "$IMAGE_SHA256" "$SBOM_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"

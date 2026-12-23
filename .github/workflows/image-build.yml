@@ -26,6 +26,9 @@ on:
       image-artifact:
         description: Artifact that holds the scanned image.
         value: ${{ jobs.build.outputs.artifact }}
+      image-sha256:
+        description: SHA-256 of every file of the scanned image.
+        value: ${{ jobs.scan.outputs.image-sha256 }}
       sbom-artifact:
         description: Artifact that holds the SBOM.
         value: ${{ jobs.scan.outputs.artifact }}
@@ -93,6 +96,7 @@ jobs:
     outputs:
       artifact: sbom-${{ github.run_attempt }}
       digest: ${{ steps.scan.outputs.digest }}
+      image-sha256: ${{ steps.scan.outputs.image-sha256 }}
       sbom-sha256: ${{ steps.scan.outputs.sbom-sha256 }}
     steps:
       - name: Set up the gates
@@ -111,9 +115,10 @@ jobs:
           DIGEST: ${{ needs.build.outputs.digest }}
         run: |
           digest="$("$MYJCARD_CI/images/digest.py" "$RUNNER_TEMP/layout" "$DIGEST")"
+          image="$("$MYJCARD_CI/images/content_hash.py" "$RUNNER_TEMP/layout")"
           "$MYJCARD_CI/images/scan.sh" "$RUNNER_TEMP/layout" "$RUNNER_TEMP/sbom.spdx.json"
           sbom="$(shasum -a 256 "$RUNNER_TEMP/sbom.spdx.json" | cut -d ' ' -f 1)"
-          printf 'digest=%s\nsbom-sha256=%s\n' "$digest" "$sbom" >>"$GITHUB_OUTPUT"
+          printf 'digest=%s\nimage-sha256=%s\nsbom-sha256=%s\n' "$digest" "$image" "$sbom" >>"$GITHUB_OUTPUT"
       - name: Hand the SBOM to the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

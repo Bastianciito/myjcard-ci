@@ -6,6 +6,7 @@ import yaml
 
 from tests.runner import Runner
 from tests.support import ROOT
+from tests.test_image_digest import content_hash
 
 WORKFLOW = ROOT / ".github" / "workflows" / "image-build.yml"
 FAKE_TRIVY = """\
@@ -41,6 +42,8 @@ def test_wp007_clean_image_passes_and_its_outputs_describe_what_was_scanned(tmp_
     assert runner.succeeded
     outputs = runner.job_outputs["scan"]
     assert outputs["digest"] == runner.job_outputs["build"]["digest"]
+    image = runner.artifacts / runner.job_outputs["build"]["artifact"]
+    assert outputs["image-sha256"] == content_hash(image).strip()
     sbom = runner.artifacts / outputs["artifact"] / "sbom.spdx.json"
     assert outputs["sbom-sha256"] == hashlib.sha256(sbom.read_bytes()).hexdigest()
 

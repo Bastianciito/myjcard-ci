@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: images/publish.sh LAYOUT SBOM REPOSITORY VERSION EXPECTED_DIGEST EXPECTED_SBOM_SHA256"
+usage="usage: images/publish.sh LAYOUT SBOM REPOSITORY VERSION EXPECTED_DIGEST EXPECTED_IMAGE_SHA256 EXPECTED_SBOM_SHA256"
 layout="${1:?$usage}"
 sbom="${2:?$usage}"
 repository="${3:?$usage}"
 version="${4:?$usage}"
 expected_digest="${5:?$usage}"
-expected_sbom="${6:?$usage}"
+expected_image="${6:?$usage}"
+expected_sbom="${7:?$usage}"
 identity="${SIGNER_IDENTITY_REGEXP:?SIGNER_IDENTITY_REGEXP is required}"
 source_repository="${SOURCE_REPOSITORY:?SOURCE_REPOSITORY is required}"
 source_ref="${SOURCE_REF:?SOURCE_REF is required}"
@@ -33,6 +34,8 @@ require_unused_version() {
 [[ "$source_revision" == "$run_revision" ]] || fail "the image was not built from the commit of this run"
 position="$(gh api "repos/$source_repository/compare/main...$source_revision" --jq .status)"
 [[ "$position" == identical || "$position" == behind ]] || fail "$source_revision is not on main"
+image_sha256="$("$here/content_hash.py" "$layout")" || fail "the image files cannot be read"
+[[ "$image_sha256" == "$expected_image" ]] || fail "the image files are not the ones that were scanned"
 digest="$("$here/digest.py" "$layout" "$expected_digest")" || fail "the image is not the one that was scanned"
 [[ "$(shasum -a 256 "$sbom" | cut -d ' ' -f 1)" == "$expected_sbom" ]] || fail "the SBOM is not the one of the scan"
 image="$repository@$digest"

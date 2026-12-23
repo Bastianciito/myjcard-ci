@@ -1,9 +1,12 @@
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from tests.support import ROOT
 
@@ -31,8 +34,27 @@ def layout_with(layout: Path, *, media_type: str = MANIFEST_TYPE, **layer: Any) 
 
 
 def verify(layout: Path, *expected: str) -> subprocess.CompletedProcess[str]:
-    command = [sys.executable, str(ROOT / "images" / "digest.py"), str(layout), *expected]
+    return run_script("digest.py", str(layout), *expected)
+
+
+def content_hash(directory: Path) -> str:
+    return run_script("content_hash.py", str(directory)).stdout
+
+
+def run_script(name: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, str(ROOT / "images" / name), *arguments]
     return subprocess.run(command, check=False, capture_output=True, text=True)
+
+
+def raw_layout(layout: Path, *, index: str = "", manifest: str = "", config: str = "{}") -> None:
+    layer = store(layout, b"layer")
+    config_digest = store(layout, config.encode())
+    digest = store(
+        layout,
+        f"""{{"mediaType": "{MANIFEST_TYPE}", "config": {{"digest": "{config_digest}"}},
+        "layers": [{{"digest": "{layer}"}}]{manifest}}}""".encode(),
+    )
+    (layout / "index.json").write_text(f'{{"manifests": [{{"digest": "{digest}"{index}}}]}}')
 
 
 def test_wp007_the_digest_of_a_complete_image_is_printed(tmp_path: Path) -> None:
@@ -66,3 +88,80 @@ def test_wp007_a_missing_or_external_layer_fails(tmp_path: Path) -> None:
 def test_wp007_image_indexes_fail(tmp_path: Path) -> None:
     layout_with(tmp_path, media_type="application/vnd.oci.image.index.v1+json")
     assert "single-platform" in verify(tmp_path).stderr
+
+
+@pytest.mark.parametrize("name", ["layers", "Layers", "LAYERS", "layer\u017f", "layer\\u017f"])
+def test_wp007_a_manifest_that_names_its_layers_twice_fails(tmp_path: Path, name: str) -> None:
+    raw_layout(tmp_path, manifest=f', "{name}": []')
+    assert "repeats a key" in verify(tmp_path).stderr
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"index": ', "Digest": "sha256:0"'},
+        {"index": ', "annotations": {"a": "", "A": ""}'},
+        {"manifest": ', "annotations": {"a": [{"b": 1, "B": 2}]}'},
+        {"config": '{"rootfs": {}, "RootFS": {}}'},
+        {"config": '{"config": {"Labels": {"a": "", "A": ""}}}'},
+    ],
+)
+def test_wp007_ambiguous_keys_fail_at_any_depth(tmp_path: Path, document: dict[str, str]) -> None:
+    raw_layout(tmp_path, **document)
+    assert "repeats a key" in verify(tmp_path).stderr
+
+
+def test_wp007_unambiguous_documents_pass(tmp_path: Path) -> None:
+    raw_layout(
+        tmp_path,
+        index=', "annotations": {"a": ""}',
+        config='{"config": {"Env": []}, "history": [{"a": 1}, {"a": 2}]}',
+    )
+    assert verify(tmp_path).returncode == 0
+
+
+def test_wp007_external_layers_fail_whatever_the_case_of_the_key(tmp_path: Path) -> None:
+    layout_with(tmp_path, URLs=["https://example.invalid/layer"])
+    assert "outside the image" in verify(tmp_path).stderr
+
+
+def test_wp007_files_that_the_image_does_not_use_fail(tmp_path: Path) -> None:
+    layout_with(tmp_path)
+    (tmp_path / "oci-layout").write_text("{}")
+    (tmp_path / "ingest").mkdir()
+    assert verify(tmp_path).returncode == 0
+    store(tmp_path, b"unused")
+    assert "does not use" in verify(tmp_path).stderr
+
+
+@pytest.mark.parametrize("target", ["file", "directory", "pipe"])
+def test_wp007_links_and_special_files_fail(tmp_path: Path, target: str) -> None:
+    layout = tmp_path / "layout"
+    layout_with(layout)
+    if target == "pipe":
+        os.mkfifo(layout / "oci-layout")
+    else:
+        source = layout / ("index.json" if target == "file" else "blobs")
+        source.rename(tmp_path / "moved")
+        source.symlink_to(tmp_path / "moved")
+    assert "not a regular file" in verify(layout).stderr
+    assert content_hash(layout) == ""
+
+
+def test_wp007_the_content_hash_covers_every_path_and_byte(tmp_path: Path) -> None:
+    (tmp_path / "a").write_text("1")
+    (tmp_path / "b").write_text("2")
+    seen = {content_hash(tmp_path)}
+    assert content_hash(tmp_path) in seen
+    (tmp_path / "a").write_text("3")
+    seen.add(content_hash(tmp_path))
+    (tmp_path / "a").rename(tmp_path / "c")
+    seen.add(content_hash(tmp_path))
+    (tmp_path / ".hidden").write_text("")
+    seen.add(content_hash(tmp_path))
+    assert len(seen) == 4
+    assert "" not in seen
+
+
+def test_wp007_an_empty_directory_has_no_content_hash(tmp_path: Path) -> None:
+    assert content_hash(tmp_path) == ""

@@ -75,7 +75,7 @@ jobs:
 
 The calling repository holds `release-please-config.json` and `.release-please-manifest.json`, and its package lives at the repository root (path `.`).
 
-An image is published in this order: build, test, Trivy, SBOM, push by digest, signature, SBOM attestation, verification of both and, last, the version tag. A failed step leaves no version tag behind, and a version tag is never overwritten. The published commit must be on `main` and be the commit of the run.
+An image is published in this order: build, test, Trivy, SBOM, push by digest, signature, SBOM attestation, verification of both and, last, the version tag. A failed step leaves no version tag behind, and a version tag is never overwritten. The publish job accepts only the exact files and the SBOM of the scan. The published commit must be on `main` and be the commit of the run.
 
 The scan runs in its own job, which never holds the code of the calling repository. The scripts of that repository run only in the build job, so they cannot change the scan, its settings or its result.
 
