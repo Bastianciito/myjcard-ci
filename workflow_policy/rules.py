@@ -174,7 +174,10 @@ def _uses_findings(reference: object, path: str) -> Iterator[str]:
 
 def _action_input_findings(step: Mapping, path: str) -> Iterator[str]:
     inputs = step.get("with")
-    inputs = inputs if isinstance(inputs, dict) else {}
+    named = list(inputs.items()) if isinstance(inputs, dict) else []
+    inputs = {str(name).casefold(): value for name, value in named}
+    if len(inputs) != len(named):
+        yield f"{path}.with: an input is repeated, ignoring case"
     if CHECKOUT.match(str(step["uses"])):
         if inputs.get("persist-credentials") not in (False, "false"):
             yield f"{path}.with: checkout must set persist-credentials: false"

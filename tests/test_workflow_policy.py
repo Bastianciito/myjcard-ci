@@ -163,6 +163,21 @@ def test_wp007_checkout_never_reads_another_repository() -> None:
 - uses: ./x
 """
     assert "with.repository" in findings(workflow(steps))
+    assert "with.repository" in findings(workflow(steps.replace("repository:", "Repository:")))
+
+
+def test_wp007_action_input_names_ignore_case() -> None:
+    steps = f"""\
+- uses: actions/checkout@{SHA}
+  with:
+    persist-credentials: false
+    Persist-Credentials: true
+"""
+    assert "an input is repeated" in findings(workflow(steps))
+    accepted = steps.replace("    persist-credentials: false\n", "").replace("true", "false")
+    assert findings(workflow(accepted)) == ""
+    script = f"- uses: a/b@{SHA}\n  with:\n    Script: printenv"
+    assert "with.script: prints the environment" in findings(workflow(script))
 
 
 @pytest.mark.parametrize("name", ["args", "entrypoint"])
