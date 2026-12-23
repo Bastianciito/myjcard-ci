@@ -47,11 +47,11 @@ jobs:
       - name: Set up the gates
         uses: $/setup
         with:
+          group: none
           tools: trivy
       - name: Scan the configuration
-        run: >-
-          trivy config --severity HIGH,CRITICAL --exit-code 1
-          --disable-telemetry --skip-version-check .
+        run: |
+          "$MYJCARD_CI/scan_configuration.sh" .
 
   terraform:
     name: Terraform

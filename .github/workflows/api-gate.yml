@@ -72,4 +72,4 @@ jobs:
           uv export --quiet --frozen --all-groups --no-emit-project --output-file "$requirements"
           pip-audit --strict --disable-pip --require-hashes --requirement "$requirements"
       - name: Scan the lockfile for known vulnerabilities
-        run: osv-scanner scan source --lockfile uv.lock
+        run: osv-scanner scan source --config "$MYJCARD_CI/policy/osv-scanner.toml" --lockfile uv.lock

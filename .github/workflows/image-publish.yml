@@ -12,7 +12,7 @@ on:
         type: string
         required: true
       revision:
-        description: Commit of the release.
+        description: Commit of the release. It must be on main and be the commit of the run.
         type: string
         required: true
       version:
@@ -53,27 +53,33 @@ jobs:
       - name: Set up the gates
         uses: $/setup
         with:
+          group: none
           tools: cosign crane
       - name: Fetch the scanned image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: image
-          path: ${{ runner.temp }}/image
+          name: ${{ needs.build.outputs.image-artifact }}
+          path: ${{ runner.temp }}/layout
+      - name: Fetch its SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.build.outputs.sbom-artifact }}
+          path: ${{ runner.temp }}/sbom
       - name: Sign and publish the image by digest
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
           REGISTRY_TOKEN: ${{ github.token }}
+          RUN_REVISION: ${{ github.sha }}
+          SBOM_SHA256: ${{ needs.build.outputs.sbom-sha256 }}
           SOURCE_REF: ${{ github.ref }}
           SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REVISION: ${{ inputs.revision }}
           VERSION: ${{ inputs.version }}
           WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
         run: |
-          DOCKER_CONFIG="$(mktemp -d)"
-          export DOCKER_CONFIG
-          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-          crane auth login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
           workflow="^https://github\.com/$WORKFLOW_REPOSITORY/\.github/workflows/image-publish\.yml"
           export SIGNER_IDENTITY_REGEXP="$workflow@[0-9a-f]{40}$"
-          "$MYJCARD_CI/images/publish.sh" \
-            "$RUNNER_TEMP/image/layout" "$RUNNER_TEMP/image/sbom.spdx.json" \
-            "ghcr.io/${GITHUB_REPOSITORY,,}" "$VERSION" "$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$MYJCARD_CI/images/with-registry.sh" "$MYJCARD_CI/images/publish.sh" \
+            "$RUNNER_TEMP/layout" "$RUNNER_TEMP/sbom/sbom.spdx.json" \
+            "ghcr.io/${GITHUB_REPOSITORY,,}" "$VERSION" "$DIGEST" "$SBOM_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"

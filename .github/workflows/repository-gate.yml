@@ -48,7 +48,7 @@ jobs:
           [[ "$IS_PRIVATE" != true ]] || options=()
           "$MYJCARD_CI/check_workflows.py" "${options[@]}"
       - name: Lint the workflows
-        run: actionlint -shellcheck= -pyflakes=
+        run: actionlint -config-file "$MYJCARD_CI/policy/actionlint.yaml" -shellcheck= -pyflakes=
 
   secrets:
     name: Secrets in the whole history
@@ -63,6 +63,8 @@ jobs:
       - name: Set up the gates
         uses: $/setup
         with:
+          group: none
           tools: gitleaks
       - name: Scan every commit
-        run: gitleaks git --redact --no-banner --ignore-gitleaks-allow .
+        run: |
+          "$MYJCARD_CI/scan_history.sh" .

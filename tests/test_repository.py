@@ -46,14 +46,25 @@ def test_wp007_the_publish_job_runs_only_after_the_scan() -> None:
     assert "if" not in publish["publish"]
 
     build = yaml.safe_load((ROOT / ".github/workflows/image-build.yml").read_text())["jobs"]
-    names = [step["name"] for step in build["build"]["steps"]]
-    assert names[-5:] == [
-        "Build the image",
-        "Test the image",
-        "Scan the image and write its SBOM",
-        "Read the digest",
-        "Keep the scanned image for the publish job",
-    ]
+    assert build["scan"]["needs"] == "build"
+    call = yaml.safe_load((ROOT / ".github/workflows/image-build.yml").read_text())[True]
+    outputs = call["workflow_call"]["outputs"]
+    assert outputs["digest"]["value"] == "${{ jobs.scan.outputs.digest }}"
+    assert outputs["sbom-sha256"]["value"] == "${{ jobs.scan.outputs.sbom-sha256 }}"
+
+
+def test_wp007_the_job_that_signs_installs_only_two_tools() -> None:
+    publish = yaml.safe_load((ROOT / ".github/workflows/image-publish.yml").read_text())["jobs"]
+    setup = publish["publish"]["steps"][0]
+    assert setup["uses"] == "$/setup"
+    assert setup["with"] == {"group": "none", "tools": "cosign crane"}
+
+
+def test_wp007_the_weekly_run_scans_the_published_image() -> None:
+    release = yaml.safe_load((ROOT / ".github/workflows/service-release.yml").read_text())["jobs"]
+    assert release["published"]["uses"] == "./.github/workflows/published-image-scan.yml"
+    assert release["published"]["if"] == "${{ github.event_name != 'push' }}"
+    assert "needs" not in release["published"]
 
 
 def test_wp007_only_release_jobs_can_write() -> None:

@@ -70,4 +70,4 @@ jobs:
       - name: Audit the production packages
         run: pnpm audit --prod
       - name: Scan the lockfile for known vulnerabilities
-        run: osv-scanner scan source --lockfile pnpm-lock.yaml
+        run: osv-scanner scan source --config "$MYJCARD_CI/policy/osv-scanner.toml" --lockfile pnpm-lock.yaml

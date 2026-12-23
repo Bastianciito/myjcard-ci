@@ -11,7 +11,7 @@ hooks: (_require "pre-commit")
     pre-commit install --install-hooks --hook-type pre-commit --hook-type commit-msg
 
 tools: (_require "python3" "curl")
-    python3 install_tools.py .tools actionlint crane syft trivy
+    python3 install_tools.py .tools actionlint crane gitleaks syft trivy
 
 check: lint typecheck gates test precommit
 
@@ -28,7 +28,10 @@ gates: (_require "uv" "git" "python3" "curl")
     {{ uv_run }} python check_private_files.py
     {{ uv_run }} python check_workflows.py --public
     [ -x .tools/actionlint ] || python3 install_tools.py .tools actionlint
-    .tools/actionlint -shellcheck= -pyflakes=
+    .tools/actionlint -config-file policy/actionlint.yaml -shellcheck= -pyflakes=
+    [ -x .tools/gitleaks ] || python3 install_tools.py .tools gitleaks
+    ./scan_history.sh .
+    tests/scan-history.sh
 
 test: (_require "uv" "git")
     {{ uv_run }} pytest
