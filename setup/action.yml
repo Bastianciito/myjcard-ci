@@ -1,0 +1,20 @@
+name: Set up the gates
+description: Puts the pinned tools on the PATH and the gates in the MYJCARD_CI directory.
+inputs:
+  group:
+    description: Locked Python dependency group to install.
+    default: gate
+  tools:
+    description: Tools of tools.json to install, separated by spaces.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned tools
+      shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        read -r -a tools <<<"$TOOLS"
+        "$GITHUB_ACTION_PATH/setup.sh" "$GROUP" "${tools[@]}"
