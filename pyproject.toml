@@ -1,0 +1,73 @@
+[project]
+name = "myjcard-ci"
+version = "0.0.0"
+description = "Shared gates and reusable workflows of the myjcard repositories."
+license = "MIT"
+requires-python = "==3.13.*"
+
+[dependency-groups]
+gate = ["pre-commit>=4.6.2", "pyyaml>=6.0.4"]
+audit = ["pip-audit>=2.10.1"]
+dev = [
+  { include-group = "gate" },
+  { include-group = "audit" },
+  "mypy>=2.4.1",
+  "pytest>=9.2.0",
+  "ruff>=0.17.7",
+  "types-pyyaml>=6.0.12",
+]
+
+[tool.uv]
+package = false
+required-version = ">=0.11"
+exclude-newer = "7 days"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+  "A",
+  "ARG",
+  "B",
+  "BLE",
+  "C4",
+  "E",
+  "ERA",
+  "F",
+  "FBT",
+  "I",
+  "N",
+  "PERF",
+  "PIE",
+  "PL",
+  "PT",
+  "PTH",
+  "RET",
+  "RUF",
+  "S",
+  "SIM",
+  "T20",
+  "UP",
+  "W",
+]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+files = ["."]
+exclude = ["^\\.venv/", "^\\.tools/"]
+warn_unreachable = true
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+filterwarnings = ["error"]
