@@ -1,0 +1,11 @@
+title = "myjcard repositories"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "An idempotency key identifies a request and grants no access"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\W*idempotency-key["']?\s*[:=]\s*["']?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\W*$''',
+]

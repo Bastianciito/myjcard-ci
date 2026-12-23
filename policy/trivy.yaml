@@ -1,0 +1,5 @@
+disable-telemetry: true
+exit-code: 1
+severity:
+  - HIGH
+  - CRITICAL
