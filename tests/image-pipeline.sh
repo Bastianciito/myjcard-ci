@@ -148,9 +148,12 @@ SOURCE_REF=refs/heads/feature expect_refusal wp007_other_branches_are_refused "f
   "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
 
 python3 "$root/tests/decoy_layout.py" "$work/vulnerable-image" "$work/clean-image" "$work/decoy-scanned" "$work/decoy-swapped"
-trivy image --config "$root/policy/trivy.yaml" --input "$work/decoy-scanned" --scanners vuln \
-  --ignore-unfixed --skip-version-check --no-progress >"$work/scan.log" 2>&1 ||
+"$root/images/scan.sh" "$work/decoy-scanned" "$work/decoy.json" >"$work/scan.log" 2>&1 ||
   { tail -n 20 "$work/scan.log" >&2; fail "the decoy no longer deceives the scanner, so this test proves nothing"; }
+if "$root/images/scan.sh" "$work/decoy-swapped" "$work/decoy.json" >"$work/scan.log" 2>&1; then
+  fail "the swapped image is not vulnerable, so this test proves nothing"
+fi
+grep -q 'HIGH' "$work/scan.log" || { tail -n 20 "$work/scan.log" >&2; fail "the scan failed for another reason"; }
 decoy_digest="$(jq --raw-output '.manifests[0].digest' "$work/decoy-scanned/index.json")"
 for copy in decoy-scanned decoy-swapped; do
   if "$root/images/digest.py" "$work/$copy" >/dev/null 2>"$work/digest.log"; then
