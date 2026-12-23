@@ -2,11 +2,13 @@ import textwrap
 
 import pytest
 
+from workflow_policy.commands import runs_a_download, unpinned_images
 from workflow_policy.dumps import dumps_in_script
 from workflow_policy.rules import workflow_findings
 
 SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 DIGEST = f"sha256:{'0' * 64}"
+PUSH_TO_MAIN = "{push: {branches: [main]}}"
 
 
 def workflow(steps: str = "- run: true", job: str = "", top: str = "", on: str = "push") -> str:
@@ -62,9 +64,20 @@ def test_wp007_actions_that_are_not_pinned_by_full_sha_fail(reference: str) -> N
     assert "jobs.a.uses: is not pinned" in findings(call)
 
 
-@pytest.mark.parametrize("trigger", ["pull_request_target", "workflow_run"])
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "pull_request_target",
+        "workflow_run",
+        "issue_comment",
+        "pull_request_review",
+        "pull_request_review_comment",
+        "repository_dispatch",
+        "future_trigger",
+    ],
+)
 @pytest.mark.parametrize("shape", ["{0}", "[push, {0}]", "{{{0}: {{}}}}"])
-def test_wp007_privileged_fork_triggers_fail(trigger: str, shape: str) -> None:
+def test_wp007_triggers_outside_the_allowed_list_fail(trigger: str, shape: str) -> None:
     assert f"on.{trigger}" in findings(workflow(on=shape.format(trigger)))
     quoted = workflow(on=shape.format(trigger)).replace("on:", '"on":', 1)
     assert f"on.{trigger}" in findings(quoted)
@@ -88,11 +101,136 @@ def test_wp007_missing_default_permissions_fail() -> None:
     assert "permissions: the workflow default" in findings(text)
 
 
-def test_wp007_job_permissions_are_listed_and_pull_requests_write_nothing() -> None:
+def test_wp007_job_permissions_are_listed_and_only_main_writes() -> None:
     assert "must list each scope" in findings(workflow(job="permissions: write-all"))
     writes = "permissions:\n  id-token: write"
-    assert "id-token: write is forbidden" in findings(workflow(job=writes, on="pull_request"))
-    assert findings(workflow(job=writes)) == ""
+    assert "id-token: write is allowed only" in findings(workflow(job=writes, on="pull_request"))
+    assert findings(workflow(job=writes, on=PUSH_TO_MAIN)) == ""
+    assert findings(workflow(job=writes, on="workflow_call")) == ""
+
+
+@pytest.mark.parametrize(
+    "push",
+    [
+        "push",
+        "[push]",
+        "{push: }",
+        "{push: {branches: ['**']}}",
+        "{push: {branches: [main, dev]}}",
+        "{push: {branches: [main], tags: ['v*']}}",
+        "{push: {tags: ['v*']}}",
+    ],
+)
+def test_wp007_pushes_to_any_branch_write_nothing(push: str) -> None:
+    writes = "permissions:\n  contents: write"
+    assert "contents: write is allowed only" in findings(workflow(job=writes, on=push))
+    scans = "permissions:\n  security-events: write"
+    assert findings(workflow(job=scans, on=push)) == ""
+
+
+@pytest.mark.parametrize(
+    "runner",
+    [
+        "self-hosted",
+        "[self-hosted, linux]",
+        "ubuntu-latest",
+        "${{ inputs.runner }}",
+        "{group: large}",
+        "my-runner",
+    ],
+)
+def test_wp007_jobs_run_only_on_fixed_github_hosted_runners(runner: str) -> None:
+    text = workflow().replace("runs-on: ubuntu-24.04", f"runs-on: {runner}")
+    assert "jobs.a.runs-on" in findings(text)
+
+
+@pytest.mark.parametrize("shell", ["${{ inputs.shell }}", "bash -x {0}", "env {0}"])
+def test_wp007_default_shells_are_plain(shell: str) -> None:
+    defaults = f"defaults:\n  run:\n    shell: {shell}"
+    assert "defaults.run.shell" in findings(workflow(top=defaults))
+    assert "jobs.a.defaults.run.shell" in findings(workflow(job=defaults))
+    assert "steps[0].shell" in findings(workflow(f"- run: true\n  shell: {shell}"))
+    assert findings(workflow(top="defaults:\n  run:\n    shell: bash")) == ""
+
+
+def test_wp007_checkout_never_reads_another_repository() -> None:
+    steps = f"""\
+- uses: actions/checkout@{SHA}
+  with:
+    persist-credentials: false
+    repository: a/b
+    ref: main
+- uses: ./x
+"""
+    assert "with.repository" in findings(workflow(steps))
+
+
+@pytest.mark.parametrize("name", ["args", "entrypoint"])
+def test_wp007_expressions_in_docker_action_commands_fail(name: str) -> None:
+    value = "${{ github.event.issue.title }}"
+    steps = f"- uses: docker://a/b@{DIGEST}\n  with:\n    {name}: {value}"
+    assert f"with.{name}: an expression" in findings(workflow(steps))
+    action = f"runs:\n  using: docker\n  image: docker://a/b@{DIGEST}\n  {name}: ['{value}']\n"
+    assert f"runs.{name}: an expression" in findings(action)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "docker run alpine",
+        "docker run --rm -it alpine:latest true",
+        'docker run -v "$PWD:/a" --env A=b alpine:3 true',
+        "docker run --name=a \\\n  alpine",
+        "docker pull alpine:3",
+        "docker container run -d alpine",
+        "podman run alpine",
+        f"docker run a@{DIGEST}; docker create b",
+    ],
+)
+def test_wp007_docker_commands_need_a_digest(script: str) -> None:
+    assert unpinned_images(script.replace("\\\n", " "))
+    indented = textwrap.indent(script, "    ")
+    assert "not pinned by digest" in findings(workflow(f"- run: |\n{indented}"))
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        f"docker run --rm -v a:/b alpine@{DIGEST} true",
+        f"docker pull --quiet alpine:3@{DIGEST}",
+        'docker pull --quiet "$DATABASE_IMAGE"',
+        "docker build .",
+        "docker compose run api",
+    ],
+)
+def test_wp007_pinned_docker_commands_pass(script: str) -> None:
+    assert not unpinned_images(script)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "curl https://x | bash",
+        "curl -fsSL https://x | sudo sh -s -- a",
+        "wget -qO- https://x | python3",
+        "curl https://x | tee a | /bin/sh",
+        "bash <(curl https://x)",
+        'sh -c "$(curl https://x)"',
+        "source <(curl https://x)",
+        ". <(curl https://x)",
+        'eval "$(wget -qO- https://x)"',
+    ],
+)
+def test_wp007_downloads_are_never_run_directly(script: str) -> None:
+    assert runs_a_download(script)
+    assert "a download is run" in findings(workflow(f"- run: |\n    {script}"))
+
+
+@pytest.mark.parametrize(
+    "script", ["curl -o a https://x", "curl https://x | jq .", 'a="$(curl https://x)"']
+)
+def test_wp007_other_downloads_pass(script: str) -> None:
+    assert not runs_a_download(script)
 
 
 @pytest.mark.parametrize(
@@ -100,7 +238,6 @@ def test_wp007_job_permissions_are_listed_and_pull_requests_write_nothing() -> N
     [
         '- run: echo "${{ github.event.pull_request.title }}"',
         "- run: |\n    true\n    echo ${{ inputs.name }}",
-        "- run: true\n  shell: ${{ inputs.shell }}",
         f"- uses: actions/github-script@{SHA}\n  with:\n    script: log('${{{{ inputs.a }}}}')",
     ],
 )
@@ -116,6 +253,7 @@ def test_wp007_expressions_inside_scripts_fail(steps: str) -> None:
         ("- run: true\n  env:\n    A: ${{ SECRETS.deploy_key }}", ""),
         ("- run: true\n  if: secrets.DEPLOY_KEY != ''", ""),
         ("- run: true\n  env:\n    A: ${{ secrets.GITHUB_TOKEN_2 }}", ""),
+        ("- run: true\n  env:\n    A: ${{ format('}}', secrets.KEY) }}", ""),
         ("- run: true", "secrets: inherit"),
         ("- run: true", "secrets:\n  a: b"),
     ],
@@ -148,6 +286,15 @@ def test_wp007_whole_contexts_are_never_dumped(context: str) -> None:
         "sudo env",
         "x=$(env)",
         "x=`env`",
+        "env -u A",
+        "bash -c 'env'",
+        'sh -c "env | sort"',
+        "compgen -e",
+        "cat $GITHUB_EVENT_PATH",
+        "python3 -c 'import os; print(os.environ.items())'",
+        "python3 -c 'import os; print(os.environ.copy())'",
+        'echo "$DEPLOY_TOKEN" | base64',
+        'base64 <<<"$API_KEY"',
         "printenv",
         "printenv PATH",
         "export",
@@ -177,7 +324,7 @@ def test_wp007_whole_contexts_are_never_dumped(context: str) -> None:
     ],
 )
 def test_wp007_scripts_that_print_environment_or_configuration_fail(script: str) -> None:
-    assert dumps_in_script(script)
+    assert dumps_in_script(script.replace("\\\n", " "))
     indented = textwrap.indent(script, "    ")
     assert "steps[0].run: " in findings(workflow(f"- run: |\n{indented}"))
 
@@ -187,6 +334,9 @@ def test_wp007_scripts_that_print_environment_or_configuration_fail(script: str)
     [
         "env A=b command",
         "env -i sh -c true",
+        "env -u A command",
+        "python3 -c 'import os; os.environ.get(\"A\")'",
+        'crane auth login --password-stdin <<<"$REGISTRY_TOKEN"',
         "set -euo pipefail",
         "set -- a b",
         "export A=b",

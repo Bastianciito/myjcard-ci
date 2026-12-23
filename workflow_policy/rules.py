@@ -4,20 +4,22 @@ from typing import Any
 
 import yaml
 
+from workflow_policy.commands import PINNED_IMAGE, runs_a_download, unpinned_images
 from workflow_policy.document import load, strings
 from workflow_policy.dumps import dumps_context, dumps_in_script
 
 Mapping = dict[Any, Any]
 
-FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run"}
+ALLOWED_TRIGGERS = {"pull_request", "push", "schedule", "workflow_call", "workflow_dispatch"}
+ALLOWED_SHELLS = {"bash", "python", "sh"}
+GITHUB_HOSTED_RUNNER = re.compile(r"ubuntu-\d\d\.\d\d(?:-arm)?")
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}")
-PINNED_IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 SAME_REPOSITORY = ("./", "$/")
 CHECKOUT = re.compile(r"actions/checkout@", re.IGNORECASE)
 SECRETS_CONTEXT = re.compile(r"\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)", re.IGNORECASE)
-EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+EXPRESSION = re.compile(r"\$\{\{(?:'(?:''|[^'])*'|[^'])*?\}\}", re.DOTALL)
 STRING_LITERAL = re.compile(r"'(?:''|[^'])*'")
-WRITES_ALLOWED_ON_PULL_REQUESTS = {"security-events"}
+WRITES_ALLOWED_OUTSIDE_MAIN = {"security-events"}
 
 
 def workflow_findings(text: str, *, is_public: bool) -> list[str]:
@@ -28,11 +30,12 @@ def workflow_findings(text: str, *, is_public: bool) -> list[str]:
     if "runs" in document and "jobs" not in document:
         runs = document["runs"]
         steps = runs.get("steps") if isinstance(runs, dict) else None
-        found = [*_step_findings(steps, "runs"), *_action_image_findings(runs)]
+        found = [*_step_findings(steps, "runs"), *_docker_action_findings(runs)]
     else:
         found = [
             *_trigger_findings(document),
             *_default_permission_findings(document),
+            *_default_shell_findings(document, "defaults"),
             *_job_findings(document),
         ]
     if is_public:
@@ -56,8 +59,23 @@ def _trigger_findings(document: Mapping) -> Iterator[str]:
     triggers = _triggers(document)
     if not triggers:
         yield "on: no trigger is declared"
-    for trigger in triggers & FORBIDDEN_TRIGGERS:
-        yield f"on.{trigger}: runs privileged on fork code and is forbidden"
+    for trigger in triggers - ALLOWED_TRIGGERS:
+        yield f"on.{trigger}: is not one of the allowed triggers"
+
+
+def _runs_outside_main(document: Mapping) -> bool:
+    triggers = _triggers(document)
+    declared = document.get("on")
+    push = declared.get("push") if isinstance(declared, dict) else None
+    only_main = isinstance(push, dict) and push.get("branches") == ["main"] and "tags" not in push
+    return "pull_request" in triggers or ("push" in triggers and not only_main)
+
+
+def _default_shell_findings(owner: Mapping, path: str) -> Iterator[str]:
+    defaults = owner.get("defaults")
+    run = defaults.get("run") if isinstance(defaults, dict) else None
+    if isinstance(run, dict) and run.get("shell", "bash") not in ALLOWED_SHELLS:
+        yield f"{path}.run.shell: must be bash, sh or python"
 
 
 def _default_permission_findings(document: Mapping) -> Iterator[str]:
@@ -70,31 +88,38 @@ def _job_findings(document: Mapping) -> Iterator[str]:
     if not isinstance(jobs, dict) or not jobs:
         yield "jobs: no job is declared"
         return
-    runs_on_pull_requests = "pull_request" in _triggers(document)
+    runs_outside_main = _runs_outside_main(document)
     for name, job in jobs.items():
         path = f"jobs.{name}"
         if not isinstance(job, dict):
             yield f"{path}: is not a mapping"
             continue
-        yield from _job_permission_findings(job, path, runs_on_pull_requests=runs_on_pull_requests)
+        yield from _job_permission_findings(job, path, runs_outside_main=runs_outside_main)
+        yield from _default_shell_findings(job, f"{path}.defaults")
+        yield from _runner_findings(job, path)
         if "uses" in job:
             yield from _uses_findings(job["uses"], f"{path}.uses")
         yield from _container_findings(job, path)
         yield from _step_findings(job.get("steps"), path)
 
 
-def _job_permission_findings(
-    job: Mapping, path: str, *, runs_on_pull_requests: bool
-) -> Iterator[str]:
+def _runner_findings(job: Mapping, path: str) -> Iterator[str]:
+    runner = job.get("runs-on")
+    is_hosted = isinstance(runner, str) and GITHUB_HOSTED_RUNNER.fullmatch(runner)
+    if "uses" not in job and not is_hosted:
+        yield f"{path}.runs-on: must be a fixed GitHub-hosted ubuntu version"
+
+
+def _job_permission_findings(job: Mapping, path: str, *, runs_outside_main: bool) -> Iterator[str]:
     permissions = job.get("permissions", {})
     if not isinstance(permissions, dict):
         yield f"{path}.permissions: must list each scope"
         return
-    if not runs_on_pull_requests:
+    if not runs_outside_main:
         return
     for scope, access in permissions.items():
-        if access == "write" and scope not in WRITES_ALLOWED_ON_PULL_REQUESTS:
-            yield f"{path}.permissions.{scope}: write is forbidden in a pull_request workflow"
+        if access == "write" and scope not in WRITES_ALLOWED_OUTSIDE_MAIN:
+            yield f"{path}.permissions.{scope}: write is allowed only on pushes to main"
 
 
 def _container_findings(job: Mapping, path: str) -> Iterator[str]:
@@ -108,10 +133,19 @@ def _container_findings(job: Mapping, path: str) -> Iterator[str]:
             yield f"{path}.{name}: the image is not pinned by digest"
 
 
-def _action_image_findings(runs: object) -> Iterator[str]:
-    image = str(runs.get("image", "")) if isinstance(runs, dict) else ""
+def _docker_action_findings(runs: object) -> Iterator[str]:
+    if not isinstance(runs, dict):
+        return
+    yield from _argument_findings(runs, "runs")
+    image = str(runs.get("image", ""))
     if image.startswith("docker://") and not PINNED_IMAGE.fullmatch(image):
         yield "runs.image: the image is not pinned by digest"
+
+
+def _argument_findings(owner: Mapping, path: str) -> Iterator[str]:
+    for name in ("args", "entrypoint"):
+        if any(EXPRESSION.search(value) for _, value in strings(owner.get(name))):
+            yield f"{path}.{name}: an expression is interpolated into a command"
 
 
 def _step_findings(steps: object, path: str) -> Iterator[str]:
@@ -125,8 +159,8 @@ def _step_findings(steps: object, path: str) -> Iterator[str]:
             yield from _action_input_findings(step, step_path)
         if "run" in step:
             yield from _script_findings(str(step["run"]), f"{step_path}.run")
-        if EXPRESSION.search(str(step.get("shell", ""))):
-            yield f"{step_path}.shell: an expression is interpolated into a script"
+        if step.get("shell", "bash") not in ALLOWED_SHELLS:
+            yield f"{step_path}.shell: must be bash, sh or python"
 
 
 def _uses_findings(reference: object, path: str) -> Iterator[str]:
@@ -141,17 +175,25 @@ def _uses_findings(reference: object, path: str) -> Iterator[str]:
 def _action_input_findings(step: Mapping, path: str) -> Iterator[str]:
     inputs = step.get("with")
     inputs = inputs if isinstance(inputs, dict) else {}
-    keeps_token = inputs.get("persist-credentials") not in (False, "false")
-    if CHECKOUT.match(str(step["uses"])) and keeps_token:
-        yield f"{path}.with: checkout must set persist-credentials: false"
+    if CHECKOUT.match(str(step["uses"])):
+        if inputs.get("persist-credentials") not in (False, "false"):
+            yield f"{path}.with: checkout must set persist-credentials: false"
+        if "repository" in inputs:
+            yield f"{path}.with.repository: checkout is limited to the calling repository"
+    yield from _argument_findings(inputs, f"{path}.with")
     if "script" in inputs:
         yield from _script_findings(str(inputs["script"]), f"{path}.with.script")
 
 
 def _script_findings(script: str, path: str) -> Iterator[str]:
-    if EXPRESSION.search(script):
+    if "${{" in script:
         yield f"{path}: an expression is interpolated into a script, pass it through env"
-    for reason in dumps_in_script(script):
+    joined = script.replace("\\\n", " ")
+    if unpinned_images(joined):
+        yield f"{path}: docker runs or pulls an image that is not pinned by digest"
+    if runs_a_download(joined):
+        yield f"{path}: a download is run without checking its hash"
+    for reason in dumps_in_script(joined):
         yield f"{path}: {reason}"
 
 

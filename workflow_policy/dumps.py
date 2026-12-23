@@ -1,18 +1,24 @@
 import re
 
-COMMAND_START = r"(?:^|[;&|(){}`]|\b(?:then|do|else|sudo|exec|command)\b|!)[ \t]*"
-COMMAND_END = r"(?=[ \t]*(?:$|[;&|)}`<>]))"
-OPTIONS = r"(?:[ \t]+-[^ \t;&|)]+)*"
+COMMAND_START = (
+    r"(?:^|[;&|(){}`]|\b(?:then|do|else|sudo|exec|command)\b|!"
+    r"|\b\w*sh[ \t]+-[a-z]*c[ \t]+[\"'])[ \t]*"
+)
+COMMAND_END = r"(?=[ \t]*(?:$|[;&|)}`<>\"']))"
+ENV_ARGUMENTS = r"(?:[ \t]+(?:-u[ \t]+\S+|-[^ \t;&|)\"']+|\w+=[^ \t;&|)]*))*"
+MASKED_VARIABLE = r"\$\{?!?\w*(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY)\w*"
 
 DUMP_PATTERNS = {
     "prints the environment": re.compile(
-        rf"{COMMAND_START}(?:/usr/bin/)?env{OPTIONS}{COMMAND_END}"
+        rf"{COMMAND_START}(?:/usr/bin/)?env{ENV_ARGUMENTS}{COMMAND_END}"
         rf"|\bprintenv\b"
+        rf"|\bcompgen[ \t]+-[a-z]*[ev]"
         rf"|{COMMAND_START}(?:export|set|declare|typeset|local|readonly){COMMAND_END}"
         rf"|{COMMAND_START}(?:export|readonly)[ \t]+-p\b"
         rf"|{COMMAND_START}(?:declare|typeset)[ \t]+-[a-zA-Z]*[px]{COMMAND_END}"
         r"|/proc/[^/ \t]+/environ\b"
-        r"|\b(?:os\.environ|process\.env)\b(?![\[.]|\.get)",
+        r"|\bos\.environ\b(?!\[|\.get\b)"
+        r"|\bprocess\.env\b(?![\[.])",
         re.MULTILINE,
     ),
     "traces every command": re.compile(
@@ -24,9 +30,15 @@ DUMP_PATTERNS = {
         r"\bcompose\b[^\n;&|]*[ \t]config\b(?![^\n;&|]*[ \t](?:--quiet|-q)\b)"
         r"|\bgit\b[^\n;&|]*\bconfig\b[^\n;&|]*[ \t](?:--list|-l|list)\b"
         r"|\b(?:cat|less|more|head|tail|base64|xxd|od|strings|tee|nl|tac)\b[^\n;&|]*"
-        r"(?:\.env\b|\.docker/config\.json|\.netrc|\.npmrc|\.gitconfig|\.git/config)"
+        r"(?:\.env\b|\.docker/config\.json|\.netrc|\.npmrc|\.gitconfig|\.git/config"
+        r"|GITHUB_EVENT_PATH)"
         r"|\b(?:npm|pnpm)[ \t]+config[ \t]+(?:list|ls)\b"
         r"|\bsops\b[^\n;&|]*(?:--decrypt|-d|[ \t]decrypt)\b"
+    ),
+    "encodes a secret, which hides it from masking": re.compile(
+        rf"{MASKED_VARIABLE}[^\n;]*\|[ \t]*(?:base64|base32|xxd|od|hexdump|rev|openssl)\b"
+        rf"|\b(?:base64|base32|xxd|od|hexdump|rev)\b[^\n;|]*<<<[^\n;]*{MASKED_VARIABLE}",
+        re.IGNORECASE,
     ),
 }
 
@@ -38,8 +50,7 @@ CONTEXT_DUMP = re.compile(
 
 
 def dumps_in_script(script: str) -> list[str]:
-    joined = script.replace("\\\n", " ")
-    return [reason for reason, pattern in DUMP_PATTERNS.items() if pattern.search(joined)]
+    return [reason for reason, pattern in DUMP_PATTERNS.items() if pattern.search(script)]
 
 
 def dumps_context(expression: str) -> bool:
