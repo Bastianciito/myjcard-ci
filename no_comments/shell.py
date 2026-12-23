@@ -6,6 +6,7 @@ from no_comments.finding import Finding, comments, data_block_comments
 BLANKS = " \t"
 WORD_ENDS = " \t\n;&|()<>"
 EXTGLOB_OPERATORS = "?*+@"
+PATTERN_OPERATORS = {"=", "==", "!=", "=~"}
 KEEPS_COMMAND_POSITION = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
 PARAMETER = re.compile(r"[#!]?(?:\w+|[@*#?$!-])(?:\[[^]]*\])?")
@@ -64,9 +65,9 @@ class Scanner:
         if self.pending:
             self._unterminated(self.position, "heredoc")
 
-    def _code(self, closer: str | None) -> None:
+    def _code(self, closer: str | None, *, in_conditional: bool = False) -> None:
         start = self.position
-        words = WordTracker()
+        words = WordTracker(in_conditional=in_conditional)
         while self.position < len(self.text):
             character = self._peek()
             if character == ")":
@@ -107,14 +108,15 @@ class Scanner:
 
     def _parenthesis(self, words: "WordTracker") -> None:
         previous = self.text[self.position - 1 : self.position]
-        if not words.at_word_start and previous and previous in EXTGLOB_OPERATORS:
+        is_extended_glob = not words.at_word_start and previous in EXTGLOB_OPERATORS
+        if is_extended_glob or words.expects_pattern:
             self._extended_glob()
             words.add("(")
             return
         words.end_word()
         if not (self._starts("((") and self._arithmetic(2)):
             self.position += 1
-            self._code(")")
+            self._code(")", in_conditional=words.in_conditional)
         words.end_command()
 
     def _extended_glob(self) -> None:
@@ -315,14 +317,21 @@ class Scanner:
 
 
 class WordTracker:
-    def __init__(self) -> None:
+    def __init__(self, *, in_conditional: bool = False) -> None:
         self.word = ""
+        self.last_word = ""
+        self.in_conditional = in_conditional
         self.at_command = True
         self.open_cases = 0
 
     @property
     def at_word_start(self) -> bool:
         return self.word == ""
+
+    @property
+    def expects_pattern(self) -> bool:
+        continues_word = not self.at_word_start or self.last_word in PATTERN_OPERATORS
+        return self.in_conditional and continues_word
 
     def add(self, character: str) -> None:
         self.word += character
@@ -331,6 +340,9 @@ class WordTracker:
         word, self.word = self.word, ""
         if not word:
             return
+        self.last_word = word
+        if word == "]]" or (word == "[[" and self.at_command):
+            self.in_conditional = word == "[["
         if self.at_command and word == "case":
             self.open_cases += 1
         elif self.at_command and word == "esac" and self.open_cases:
@@ -341,4 +353,5 @@ class WordTracker:
 
     def end_command(self) -> None:
         self.end_word()
+        self.last_word = ""
         self.at_command = True

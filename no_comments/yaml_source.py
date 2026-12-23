@@ -5,6 +5,8 @@ from no_comments import shell
 from no_comments.finding import Finding, comments, data_block_comments
 
 BLANKS = " \t"
+PLAIN_SCALAR_PREFIX = re.compile(r"[ ]*((?:[-?][ ]+)*)(.*)", re.DOTALL)
+DOCUMENT_MARKERS = ("---", "...", "%")
 SHELL_KEYS = {"run", "script"}
 BLOCK_HEADER = re.compile(r"[|>](?:[+-]?[1-9]?|[1-9][+-])(?=[ \t]*(?:$|[ \t]#))", re.MULTILINE)
 BLOCK_KEY = re.compile(r"([\w.-]+)[\"']?[ \t]*:[ \t]*(?:[!&][^ \t]+[ \t]+)*$")
@@ -24,6 +26,7 @@ class Scanner:
         self.problems: list[Finding] = []
         self.flow_depth = 0
         self.at_value_start = True
+        self.plain_scalar_parent: int | None = None
 
     def run(self) -> None:
         while self.position < len(self.text):
@@ -43,8 +46,8 @@ class Scanner:
         character = self.text[self.position]
         previous = self.text[self.position - 1] if self.position else "\n"
         if character == "\n":
-            self.at_value_start = True
             self.position += 1
+            self._line_break()
         elif character in BLANKS:
             self.position += 1
         elif character == "#" and previous in " \t\n":
@@ -54,6 +57,35 @@ class Scanner:
             self._value_start(character)
         else:
             self._inside_value(character)
+
+    def _line_break(self) -> None:
+        if self.flow_depth:
+            return
+        rest = self.text[self.position :].lstrip("\n \t")
+        content = len(self.text) - len(rest)
+        indent = content - (self.text.rfind("\n", 0, content) + 1)
+        parent = self.plain_scalar_parent
+        continues = parent is not None and indent > parent and not rest.startswith("#")
+        self.at_value_start = not continues
+        if not continues:
+            self.plain_scalar_parent = None
+
+    def _begin_plain_scalar(self) -> None:
+        self.at_value_start = False
+        before = self.text[self._line_start() : self.position]
+        prefix = PLAIN_SCALAR_PREFIX.fullmatch(before)
+        if self.flow_depth or prefix is None or self._starts_document_marker(before):
+            return
+        dashes, key = prefix[1], prefix[2]
+        if ":" in key:
+            self.plain_scalar_parent = prefix.start(2)
+        elif dashes:
+            self.plain_scalar_parent = prefix.start(1) + len(dashes.rstrip()) - 1
+        else:
+            self.plain_scalar_parent = prefix.end(1) - 1
+
+    def _starts_document_marker(self, before: str) -> bool:
+        return not before and self.text.startswith(DOCUMENT_MARKERS, self.position)
 
     def _value_start(self, character: str) -> None:
         header = BLOCK_HEADER.match(self.text, self.position)
@@ -66,13 +98,14 @@ class Scanner:
         elif character in "-?" and self._followed_by_space():
             self.position += 1
         else:
-            self.at_value_start = False
+            self._begin_plain_scalar()
             self._inside_value(character)
 
     def _inside_value(self, character: str) -> None:
         starts_flow = character in "[{" and (self.flow_depth > 0 or self._opens_value())
         if starts_flow:
             self.flow_depth += 1
+            self.plain_scalar_parent = None
             self.at_value_start = True
         elif character in "]}" and self.flow_depth:
             self.flow_depth -= 1
@@ -81,6 +114,7 @@ class Scanner:
             character == ":" and (self._followed_by_space() or self._ends_json_key())
         ):
             self.at_value_start = True
+            self.plain_scalar_parent = None
         self.position += 1
 
     def _opens_value(self) -> bool:

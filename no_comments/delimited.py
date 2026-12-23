@@ -36,6 +36,7 @@ scan_env = _scanner(
 )
 scan_ini = _scanner(r"(?!)", r"^[ \t]*[#;][^\n]*|(?<=[ \t])#[^\n]*")
 scan_ignore_list = _scanner(r"(?!)", r"^[ \t]*#[^\n]*")
+scan_requirements = _scanner(r"(?!)", r"^[ \t]*#[^\n]*|(?<=[ \t])#[^\n]*")
 scan_mako = _scanner(
     rf"{DOUBLE_QUOTED_LINE}|'(?:\\.|[^'\\\n])*'",
     r"^[ \t]*#[^\n]*|(?<=[ \t])#[^\n]*|<%doc>.*?(?:</%doc>|\Z)",

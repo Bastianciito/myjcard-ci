@@ -1,3 +1,4 @@
+import re
 from pathlib import PurePath
 
 from no_comments import (
@@ -21,6 +22,7 @@ from no_comments.delimited import (
     scan_mako,
     scan_markup,
     scan_postgres_conf,
+    scan_requirements,
     scan_toml,
 )
 from no_comments.finding import Finding
@@ -72,6 +74,8 @@ BY_SUFFIX: dict[str, Scan] = {
     ".yaml": yaml_source.scan,
     ".yml": yaml_source.scan,
 }
+PIP_REQUIREMENTS = re.compile(r"(?:requirements|constraints)\b.*\.txt|.*[-_.]requirements\.txt")
+SHEBANG = re.compile(rb"#![ \t]*(\S+)(?:[ \t]+(?:-\S+[ \t]+)*(\S+))?")
 GENERATED_NAMES = {".terraform.lock.hcl", "pnpm-lock.yaml", "uv.lock"}
 NAMES_WITHOUT_COMMENTS = {
     ".gitkeep",
@@ -126,13 +130,18 @@ def _scan_for(name: str, suffix: str) -> Scan | None:
         return scan_env
     if name.startswith("dockerfile."):
         return dockerfile.scan
+    if PIP_REQUIREMENTS.fullmatch(name):
+        return scan_requirements
     return BY_NAME.get(name) or BY_SUFFIX.get(suffix)
 
 
 def _scan_for_shebang(content: bytes) -> Scan | None:
-    first_line = content.split(b"\n", 1)[0]
-    if not first_line.startswith(b"#!"):
+    shebang = SHEBANG.match(content.split(b"\n", 1)[0])
+    if shebang is None:
         return None
-    if b"python" in first_line:
+    program: bytes = shebang[1].rsplit(b"/", 1)[-1]
+    if program == b"env":
+        program = shebang[2] or b""
+    if program.startswith(b"python"):
         return python_source.scan
-    return shell.scan if first_line.rstrip().endswith(b"sh") else None
+    return shell.scan if program.endswith(b"sh") else None

@@ -33,6 +33,11 @@ def lines(text: str) -> list[int]:
         ("echo a\\\\ # c\n", [1]),
         ("(( x << 2 )) # c\n", [1]),
         ("[[ $x == @(#a|b) ]] # c\n", [1]),
+        ("[[ $l =~ (a|b)#x ]] # c\n", [1]),
+        ("[[ $l =~ (a|b) # c\n]]\n", [1]),
+        ("[[ a == a && # c\n b == b ]]\n", [1]),
+        ("[[ (a == a) # c\n]]\n", [1]),
+        ("[[ -n a ]] && (# c\ntrue)\n", [1]),
         ("echo \"${x:-it's}\" '# not' # c\n", [1]),
     ],
 )
@@ -57,6 +62,11 @@ def test_wp007_shell_comments_fail(text: str, expected: list[int]) -> None:
         "echo foo\\\n#bar\n",
         "echo $(case a in a) echo b;; esac)#c\n",
         "[[ $x == @(#a|b) ]]\n",
+        "[[ $l =~ (a|b)#x ]]\n",
+        "[[ $l == !(b #c) ]]\n",
+        "[[ $l =~ ( #x) ]]\n",
+        "[[ ( $l =~ (a|b)#x ) ]]\n",
+        "if [[ -n $l && $l =~ (a #x) ]]; then true; fi\n",
         "",
     ],
 )
