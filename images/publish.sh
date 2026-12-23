@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: images/publish.sh LAYOUT SBOM REPOSITORY VERSION EXPECTED_DIGEST"
+usage="usage: images/publish.sh LAYOUT SBOM REPOSITORY VERSION EXPECTED_DIGEST EXPECTED_SBOM_SHA256"
 layout="${1:?$usage}"
 sbom="${2:?$usage}"
 repository="${3:?$usage}"
 version="${4:?$usage}"
 expected_digest="${5:?$usage}"
+expected_sbom="${6:?$usage}"
 identity="${SIGNER_IDENTITY_REGEXP:?SIGNER_IDENTITY_REGEXP is required}"
 source_repository="${SOURCE_REPOSITORY:?SOURCE_REPOSITORY is required}"
 source_ref="${SOURCE_REF:?SOURCE_REF is required}"
+source_revision="${SOURCE_REVISION:?SOURCE_REVISION is required}"
+run_revision="${RUN_REVISION:?RUN_REVISION is required}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fail() {
@@ -27,9 +30,11 @@ require_unused_version() {
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "$version is not a SemVer version"
 [[ "$source_ref" == refs/heads/main ]] || fail "images are published from main only"
-digest="$("$here/digest.sh" "$layout")"
-[[ "$digest" == "$expected_digest" ]] || fail "the image is not the one that was scanned"
-[[ -s "$sbom" ]] || fail "the SBOM is missing"
+[[ "$source_revision" == "$run_revision" ]] || fail "the image was not built from the commit of this run"
+position="$(gh api "repos/$source_repository/compare/main...$source_revision" --jq .status)"
+[[ "$position" == identical || "$position" == behind ]] || fail "$source_revision is not on main"
+digest="$("$here/digest.py" "$layout" "$expected_digest")" || fail "the image is not the one that was scanned"
+[[ "$(shasum -a 256 "$sbom" | cut -d ' ' -f 1)" == "$expected_sbom" ]] || fail "the SBOM is not the one of the scan"
 image="$repository@$digest"
 
 crane push "$layout" "$image" >/dev/null

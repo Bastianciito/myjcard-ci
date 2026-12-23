@@ -2,7 +2,7 @@ name: Set up the gates
 description: Puts the pinned tools on the PATH and the gates in the MYJCARD_CI directory.
 inputs:
   group:
-    description: Locked Python dependency group to install.
+    description: Locked Python dependency group to install, or none to install only the tools.
     default: gate
   tools:
     description: Tools of tools.json to install, separated by spaces.

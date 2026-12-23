@@ -2,17 +2,19 @@
 set -euo pipefail
 
 usage="usage: images/scan.sh LAYOUT SBOM"
-layout="${1:?$usage}"
-sbom="${2:?$usage}"
+layout="$(cd "${1:?$usage}" && pwd)"
+sbom_directory="$(cd "$(dirname "${2:?$usage}")" && pwd)"
+sbom="$sbom_directory/$(basename "$2")"
+policy="$(cd "$(dirname "${BASH_SOURCE[0]}")/../policy" && pwd)"
+cd "$policy"
 
 trivy image \
+  --config "$policy/trivy.yaml" \
+  --ignorefile "$policy/trivyignore.yaml" \
   --input "$layout" \
   --scanners vuln,secret \
-  --severity HIGH,CRITICAL \
   --ignore-unfixed \
-  --exit-code 1 \
-  --disable-telemetry \
   --skip-version-check \
   --no-progress
 
-syft scan "oci-dir:$layout" --quiet --output "spdx-json=$sbom"
+syft scan "oci-dir:$layout" --config "$policy/syft.yaml" --quiet --output "spdx-json=$sbom"

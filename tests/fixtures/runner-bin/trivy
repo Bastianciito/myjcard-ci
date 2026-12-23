@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+while [[ "$1" != --input ]]; do shift; done
+! grep -rq vulnerable "$2"

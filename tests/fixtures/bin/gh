@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "$2" in
+  */releases\?*) answer="${FAKE_GH_RELEASES:-[]}" ;;
+  */commits/*) answer="{\"sha\":\"$FAKE_GH_TAGGED_COMMIT\"}" ;;
+  */compare/main...*) answer="{\"status\":\"${FAKE_GH_POSITION:-identical}\"}" ;;
+  *) exit 1 ;;
+esac
+[[ "$3" == --jq ]]
+jq --raw-output "$4" <<<"$answer"
