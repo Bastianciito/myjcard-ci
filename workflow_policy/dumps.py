@@ -2,7 +2,7 @@ import re
 
 COMMAND_START = (
     r"(?:^|[;&|(){}`]|\b(?:then|do|else|sudo|exec|command)\b|!"
-    r"|\b\w*sh[ \t]+-[a-z]*c[ \t]+[\"'])[ \t]*"
+    r"|\b\w*sh[ \t]+-[a-z]*c[ \t]+[\"']?)[ \t]*"
 )
 COMMAND_END = r"(?=[ \t]*(?:$|[;&|)}`<>\"']))"
 ENV_ARGUMENTS = r"(?:[ \t]+(?:-u[ \t]+\S+|-[^ \t;&|)\"']+|\w+=[^ \t;&|)]*))*"

@@ -288,6 +288,7 @@ def test_wp007_whole_contexts_are_never_dumped(context: str) -> None:
         "x=`env`",
         "env -u A",
         "bash -c 'env'",
+        "bash -c env",
         'sh -c "env | sort"',
         "compgen -e",
         "cat $GITHUB_EVENT_PATH",
