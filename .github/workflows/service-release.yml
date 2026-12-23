@@ -1,0 +1,50 @@
+name: Service release
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Build context, relative to the repository root.
+        type: string
+        default: .
+      image-check:
+        description: Script of the repository that tests the image named by its only argument.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/release-please.yml
+
+  publish:
+    needs: release
+    if: ${{ needs.release.outputs.release-created == 'true' }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/image-publish.yml
+    with:
+      context: ${{ inputs.context }}
+      image-check: ${{ inputs.image-check }}
+      revision: ${{ needs.release.outputs.revision }}
+      version: ${{ needs.release.outputs.version }}
+
+  build:
+    needs: release
+    if: ${{ needs.release.outputs.release-created != 'true' }}
+    uses: ./.github/workflows/image-build.yml
+    with:
+      context: ${{ inputs.context }}
+      image-check: ${{ inputs.image-check }}

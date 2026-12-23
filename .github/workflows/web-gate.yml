@@ -1,0 +1,73 @@
+name: Web gate
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repository:
+    uses: ./.github/workflows/repository-gate.yml
+    with:
+      javascript-by-eslint: true
+
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+    with:
+      languages: '["javascript-typescript"]'
+
+  check:
+    name: Local gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          tools: just
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Enable the pnpm version of package.json
+        run: corepack enable pnpm
+      - name: Run the local gates
+        run: just check
+
+  dependencies:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          tools: osv-scanner
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Enable the pnpm version of package.json
+        run: corepack enable pnpm
+      - name: Audit the production packages
+        run: pnpm audit --prod
+      - name: Scan the lockfile for known vulnerabilities
+        run: osv-scanner scan source --lockfile pnpm-lock.yaml
