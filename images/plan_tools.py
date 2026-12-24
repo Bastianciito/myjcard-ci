@@ -3,7 +3,9 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -16,6 +18,8 @@ GITHUB_FILE = re.compile(
 HASHICORP_FILE = re.compile(r"https://releases\.hashicorp\.com/(?P<name>[a-z-]+)/.+")
 SHA256 = re.compile(r"sha256:([0-9a-f]{64})")
 TAG_PAGES = 5
+LOOKUP_ERRORS = (subprocess.CalledProcessError, AttributeError, KeyError, TypeError, ValueError)
+FAILED_LOOKUP = 3
 
 
 class Update(NamedTuple):
@@ -27,6 +31,7 @@ class Update(NamedTuple):
 class Choice(NamedTuple):
     update: Update | None
     note: str
+    has_failed: bool = False
 
 
 def run(*command: str) -> str:
@@ -139,6 +144,14 @@ def image_choice(image: re.Match[str], now: datetime) -> Choice:
     return choice
 
 
+def looked_up(name: str, look_up: Callable[[], Choice]) -> Choice:
+    try:
+        return look_up()
+    except LOOKUP_ERRORS as error:
+        sys.stderr.write(f"plan-tools: {name}: {error!r}\n")
+        return Choice(None, "could not be looked up, see the log", has_failed=True)
+
+
 def row(name: str, old: str, choice: Choice) -> str:
     new = choice.update.tag if choice.update else ""
     return f"| {name} | {old} | {new} | {choice.note} |"
@@ -150,9 +163,10 @@ def main() -> int:
         return 2
     now = datetime.now(UTC)
     plan: dict[str, dict[str, Any]] = {"images": {}, "tools": {}}
-    rows = []
+    rows, has_failed = [], False
     for name, tool in json.loads((ROOT / MANIFEST).read_text()).items():
-        choice = tool_choice(tool, now)
+        choice = looked_up(name, partial(tool_choice, tool, now))
+        has_failed |= choice.has_failed
         rows.append(row(name, next(iter(tool["assets"].values()))["tag"], choice))
         if choice.update:
             tag, published, sha256 = choice.update
@@ -163,7 +177,8 @@ def main() -> int:
             }
     texts = "".join((ROOT / script).read_text() for script in SCRIPTS)
     for image in {match[0]: match for match in SCRIPT_IMAGE.finditer(texts)}.values():
-        choice = image_choice(image, now)
+        choice = looked_up(image["name"], partial(image_choice, image, now))
+        has_failed |= choice.has_failed
         rows.append(row(image["name"], image["tag"], choice))
         if choice.update:
             tag, published, sha256 = choice.update
@@ -176,7 +191,7 @@ def main() -> int:
         summary.write("\n".join([*lines, "|---|---|---|---|", *rows, ""]))
     if plan["images"] or plan["tools"]:
         sys.stdout.write(f"{json.dumps(plan)}\n")
-    return 0
+    return FAILED_LOOKUP if has_failed else 0
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      failed: ${{ steps.plan.outputs.failed }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - name: Set up the gates
@@ -33,12 +34,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          plan="$("$MYJCARD_CI/images/plan_tools.py" "$GITHUB_STEP_SUMMARY")"
-          echo "plan=$plan" >>"$GITHUB_OUTPUT"
+          status=0
+          plan="$("$MYJCARD_CI/images/plan_tools.py" "$GITHUB_STEP_SUMMARY")" || status=$?
+          [[ $status == 0 || $status == 3 ]] || exit "$status"
+          {
+            echo "plan=$plan"
+            echo "failed=$([[ $status == 3 ]] && echo true || echo false)"
+          } >>"$GITHUB_OUTPUT"
 
   propose:
     name: Keep the update pull request up to date
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main'
+      && (needs.plan.outputs.plan != '' || needs.plan.outputs.failed != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: plan
@@ -57,3 +65,15 @@ jobs:
         run: |
           "$MYJCARD_CI/images/propose_tools.py" "$GITHUB_REPOSITORY" "$GITHUB_SHA" |
             tee -a "$GITHUB_STEP_SUMMARY"
+
+  verdict:
+    name: Every tool and image was looked up
+    if: ${{ needs.plan.outputs.failed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: plan
+    steps:
+      - name: Fail because a lookup failed
+        run: |
+          echo "at least one tool or image could not be looked up, see the summary of the plan" >&2
+          exit 1

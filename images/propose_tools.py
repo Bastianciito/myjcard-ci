@@ -16,9 +16,9 @@ Do not add commits to this branch. The weekly run replaces it, \
 or closes this pull request when nothing is left to update."""
 
 
-def updated_manifest(text: str, updates: dict[str, dict[str, Any]]) -> tuple[str, list[str]]:
+def updated_manifest(text: str, updates: dict[str, dict[str, Any]]) -> tuple[str, dict[str, str]]:
     manifest = json.loads(text)
-    lines = []
+    lines = {}
     for name, update in updates.items():
         assets = manifest.get(name, {}).get("assets", {})
         hashes, tag = update["sha256"], update["tag"]
@@ -31,12 +31,12 @@ def updated_manifest(text: str, updates: dict[str, dict[str, Any]]) -> tuple[str
             raise RefusedError(f"{tag!r} is not newer than {old} of {name}")
         for platform, asset in assets.items():
             asset["tag"], asset["sha256"] = tag, hashes[platform]
-        lines.append(change_line(name, old, tag, update["published"]))
+        lines[name] = change_line(name, old, tag, update["published"])
     return f"{json.dumps(manifest, indent=2)}\n", lines
 
 
-def updated_script(text: str, updates: dict[str, dict[str, Any]]) -> tuple[str, list[str]]:
-    lines = []
+def updated_script(text: str, updates: dict[str, dict[str, Any]]) -> tuple[str, dict[str, str]]:
+    lines = {}
     for old, update in updates.items():
         before, after = SCRIPT_IMAGE.fullmatch(old), SCRIPT_IMAGE.fullmatch(update["new"])
         if before is None or after is None or before["name"] != after["name"]:
@@ -48,7 +48,7 @@ def updated_script(text: str, updates: dict[str, dict[str, Any]]) -> tuple[str, 
         if old in text:
             text = text.replace(old, update["new"])
             published = update["published"]
-            lines.append(change_line(before["name"], before["tag"], after["tag"], published))
+            lines[old] = change_line(before["name"], before["tag"], after["tag"], published)
     return text, lines
 
 
@@ -66,19 +66,20 @@ def main() -> int:
     proposal = Proposal(sys.argv[1], sys.argv[2], "tools-update", title)
 
     def change_of(plan: dict[str, Any]) -> Change:
-        files, lines = {}, []
+        files: dict[str, str] = {}
+        lines: dict[str, str] = {}
         for path in (MANIFEST, *SCRIPTS):
             text = file_text(proposal, path)
             if path == MANIFEST:
                 new, changed = updated_manifest(text, plan["tools"])
             else:
                 new, changed = updated_script(text, plan["images"])
-            lines += changed
+            lines |= changed
             if new != text:
                 files[path] = new
         if len(lines) != len(plan["tools"]) + len(plan["images"]) or not files:
             raise RefusedError("the plan does not match the files of the repository")
-        return Change(files, "\n\n".join(["\n".join(lines), HOW_TO_MERGE]))
+        return Change(files, "\n\n".join(["\n".join(lines.values()), HOW_TO_MERGE]))
 
     return propose(proposal, change_of)
 

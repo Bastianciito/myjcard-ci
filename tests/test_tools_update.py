@@ -1,11 +1,13 @@
 import base64
 import importlib
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.support import ROOT
 
@@ -60,11 +62,14 @@ def plan(images: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixtu
         tags: list[dict[str, Any]] | None = None,
         tools: dict[str, Any] | None = None,
         served: str = NEW,
+        **options: Any,
     ) -> tuple[dict[str, Any] | None, str]:
         module = importlib.import_module("plan_tools")
         found = tags or [hub_tag("v1.0.0", sha256=OLD)]
 
         def run(*command: str) -> str:
+            if options.get("broken", "nothing") in command[-1]:
+                raise subprocess.CalledProcessError(1, command)
             if command[0] == "gh":
                 return json.dumps(releases)
             if command[0] == "crane":
@@ -72,7 +77,10 @@ def plan(images: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixtu
             assert command[-1].startswith(
                 "https://hub.docker.com/v2/repositories/moby/buildkit/tags"
             )
-            return json.dumps({"results": found, "next": None} if "?" in command[-1] else found[0])
+            if "?" not in command[-1]:
+                return json.dumps(found[0])
+            is_last = command[-1].endswith(f"&page={options.get('pages', 1)}")
+            return json.dumps({"results": found if is_last else [], "next": not is_last or None})
 
         (tmp_path / "images").mkdir(exist_ok=True)
         (tmp_path / "tools.json").write_text(json.dumps(tools or manifest()))
@@ -84,7 +92,7 @@ def plan(images: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixtu
         images.setattr(module, "SCRIPTS", ("images/build.sh",))
         images.setattr(module, "datetime", Clock)
         images.setattr("sys.argv", ["plan", str(summary)])
-        assert module.main() == 0
+        assert module.main() == (3 if "broken" in options else 0)
         output = capsys.readouterr().out
         return json.loads(output) if output else None, summary.read_text()
 
@@ -163,6 +171,50 @@ def test_wp007_images_of_scripts_are_dated_by_docker_hub(
         assert content["images"] == {IMAGE: new}
 
 
+def test_wp007_every_page_of_the_tags_is_read(plan: Any) -> None:
+    content, _ = plan([], [hub_tag("v1.0.0", sha256=OLD), hub_tag("v1.1.0")], pages=2)
+    assert content["images"][IMAGE]["new"].startswith("moby/buildkit:v1.1.0@")
+
+
+def test_wp007_files_of_two_repositories_are_not_one_tool(plan: Any) -> None:
+    tools = manifest()
+    assets = tools["tool"]["assets"]
+    assets["y"]["url"] = assets["y"]["url"].replace("/a/tool/", "/b/tool/")
+    content, summary = plan([release("v1.10.0")], tools=tools)
+    assert content is None
+    assert "by hand" in summary
+
+
+@pytest.mark.parametrize(
+    ("broken", "updated"), [("repos/a/", {"images"}), ("/moby/", {"tools"}), ("repos/b/", None)]
+)
+def test_wp007_a_failed_lookup_is_reported_and_does_not_stop_the_others(
+    plan: Any, broken: str, updated: set[str] | None
+) -> None:
+    other = manifest(URL.replace("/a/tool/", "/b/tool/"))["tool"]
+    content, summary = plan(
+        [release("v1.10.0")],
+        [hub_tag("v1.0.0", sha256=OLD), hub_tag("v1.1.0")],
+        {"other": other} | manifest(),
+        broken=broken,
+    )
+    assert summary.count("could not be looked up") == 1
+    if updated is None:
+        assert content["tools"].keys() == {"tool"}
+    else:
+        assert "other" in content["tools"]
+        assert ("tool" in content["tools"]) is ("tools" in updated)
+        assert (IMAGE in content["images"]) is ("images" in updated)
+
+
+def test_wp007_a_failed_lookup_ends_red_and_closes_no_pull_request() -> None:
+    jobs = yaml.safe_load((ROOT / ".github/workflows/tools-update.yml").read_text())["jobs"]
+    has_result = "(needs.plan.outputs.plan != '' || needs.plan.outputs.failed != 'true')"
+    assert jobs["propose"]["if"] == f"${{{{ github.ref == 'refs/heads/main' && {has_result} }}}}"
+    assert jobs["verdict"]["if"] == "${{ needs.plan.outputs.failed == 'true' }}"
+    assert jobs["verdict"]["steps"][-1]["run"].endswith("exit 1\n")
+
+
 def test_wp007_an_image_that_changes_while_it_is_read_is_not_proposed(plan: Any) -> None:
     content, summary = plan([], [hub_tag("v1.0.0")], served="2" * 64)
     assert content is None
@@ -222,6 +274,19 @@ def test_wp007_one_pull_request_updates_the_tools_and_the_images(
     assert pull["head"] == "tools-update"
     assert "- `tool`: `v1.9.0` to `v1.10.0`, published on 2026-12-17" in pull["body"]
     assert "- `moby/buildkit`: `v1.0.0` to `v1.1.0`, published on 2026-12-17" in pull["body"]
+
+
+def test_wp007_an_image_of_two_scripts_is_updated_in_both(images: pytest.MonkeyPatch) -> None:
+    github = GitHub()
+    github.files["tests/image-pipeline.sh"] = SCRIPT
+    assert propose(images, github, PLAN) == 0
+    entries = github.writes["POST", "git/trees"]["tree"]
+    new = f"moby/buildkit:v1.1.0@sha256:{NEW}"
+    assert {entry["path"] for entry in entries if new in entry["content"]} == {
+        "images/build.sh",
+        "tests/image-pipeline.sh",
+    }
+    assert github.writes["POST", "pulls"]["body"].count("`moby/buildkit`") == 1
 
 
 @pytest.mark.parametrize(
