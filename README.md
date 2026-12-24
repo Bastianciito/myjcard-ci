@@ -12,7 +12,7 @@ Call a workflow from a job, pinned by the full commit SHA of a release of this r
 | `web-gate.yml` | Repository gate, `just check`, `pnpm audit --prod`, OSV-Scanner, CodeQL | none | `contents: read`, `security-events: write` |
 | `db-gate.yml` | Repository gate, `just check`, Trivy configuration scan | none | `contents: read` |
 | `infra-gate.yml` | Repository gate, `just check`, Trivy configuration scan, optional `just tf-check` | `terraform` | `contents: read` |
-| `repository-gate.yml` | Comments, private files, workflow policy, `actionlint`, gitleaks over the whole history | `javascript-by-eslint` | `contents: read` |
+| `repository-gate.yml` | Comments, private files, workflow and update policy, age of images, `actionlint`, gitleaks over the whole history | `javascript-by-eslint` | `contents: read` |
 | `image-build.yml` | Builds for amd64 and tests; a second job scans with Trivy and writes an SBOM; publishes nothing | `context`, `image-check` | `contents: read` |
 | `published-image-scan.yml` | Scans the published image of the newest release and proposes its patch | `context` | `contents: write`, `packages: read`, `pull-requests: write` |
 | `service-release.yml` | `release-please`; publishes the image of a release that has none and only builds and scans it otherwise; outside a push it also scans the published image | `context`, `image-check` | `contents`, `issues`, `pull-requests`, `id-token` and `packages`: `write` |
@@ -120,7 +120,7 @@ To run it again after `main` has changed, start a new run: re-running an old one
 
 `release-please` creates the GitHub release before the image is built, so a failed run can leave a release without an image. The version is still free:
 
-- **The cause was temporary**: select "Re-run all jobs" in the failed run. It finds the release of its commit without an image and publishes it. "Re-run failed jobs" also works for one day, while the built image is kept.
+- **The cause was temporary**: select "Re-run all jobs" in the failed run. It finds the release of its commit without an image and publishes it. "Re-run failed jobs" also works for one day, while the built image is kept. If the first release of a repository failed, use "Re-run failed jobs": the registry may refuse to say whether an image exists before the first one does.
 - **The code or a dependency must change**, for example after a red scan: merge the fix and the next release. The failed version stays without an image.
 
 Only the run of the release commit can publish it; a later run builds another commit.
@@ -161,14 +161,14 @@ The comments and private files gates also run as `pre-commit` hooks. They need P
 It fails on any comment, docstring or commented-out code in Python, shell, SQL, Terraform, YAML, Dockerfile, Caddyfile, `justfile`, TOML, JSON, CSS, Alloy, environment and ignore files. It also fails on a file type it has no rule for and on a quote it cannot follow.
 
 - Allowed: a shebang on the first line, `# noqa: <rule>` and `# type: ignore[<code>]`.
-- Also allowed, with nothing else on the line: `# vX.Y.Z` after `uses: <action>@<commit SHA>` in a workflow or action, and `# frozen: vX.Y.Z` after `rev: <commit SHA>` in `.pre-commit-config.yaml`.
+- Also allowed, with nothing else on the line: `# vX.Y.Z` after `uses: <action>@<commit SHA>` in a workflow or action, and `# frozen: X.Y.Z`, with a `v` if the tag has one, after `rev: <commit SHA>` in `.pre-commit-config.yaml`.
 - JavaScript and TypeScript are refused unless the repository checks them with its own ESLint rule and passes `--javascript-by-eslint` (`args: [--javascript-by-eslint]` in the hook).
 - `uv.lock`, `pnpm-lock.yaml` and `.terraform.lock.hcl` are generated and exempt. A repository cannot exempt its own files.
 - Heredocs and YAML block texts are data: only their whole-line `#` comments fail. `run` and `script` blocks are read as shell.
 
 ### Versions of the pins
 
-`check_pins.py` asks GitHub whether each of those versions is the commit it stands next to. It runs in `repository-gate.yml` and, in this repository, with `just pins`. It needs the network, so `just check` does not run it. Without the network it fails and says so; it never passes unchecked.
+`check_pins.py` asks GitHub whether each of those versions, exactly as written, is the tag of the commit it stands next to. It runs in `repository-gate.yml` and, in this repository, with `just pins`. It needs the network, so `just check` does not run it. Without the network it fails and says so; it never passes unchecked.
 
 ### Workflow policy
 
@@ -186,25 +186,66 @@ It fails on any comment, docstring or commented-out code in Python, shell, SQL, 
 
 It also looks for scripts that print the environment, configuration or secrets. That part is a safety net against mistakes: no list of commands is complete, and it reads the workflow files, not the scripts they call. Review is what stops a deliberate leak.
 
-## Update policy
+## Updates
 
-**The update tool is pending a decision, so do not install any app for it.** No third-party app gets access to the private repositories, `myjcard-infra` and the umbrella: whoever can write there can deploy.
+Dependabot, which is part of GitHub, proposes the updates of every repository. Nothing merges on its own, and no third-party app has access.
 
-[`default.json`](default.json) holds the policy as a Renovate preset. Nothing runs it yet. A repository would use it with this `renovate.json`:
+### `.github/dependabot.yml`
 
-```json
-{
-  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>Bastianciito/myjcard-ci"]
-}
+Each repository holds its own file, because Dependabot has no shared one. `check_dependabot.py` checks it in `repository-gate.yml`, and a repository without the file fails. An entry looks like this:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /image
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: fix
+      include: scope
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
 ```
 
-- Third-party versions wait 7 days. Security fixes and the submodules of the umbrella repository do not wait.
-- Nothing merges on its own.
-- Base images and runtime dependencies use `fix`, so they cause a release. Workflows use `ci`, except in this repository, where they are the product.
-- `.nvmrc` and the Node.js base image move in one pull request.
-- `tools.json` and the images pinned in scripts are updated too. The hashes of Terraform are updated by hand, because it is not published on GitHub.
-- A registry that gives no date, such as `ghcr.io`, cannot prove the 7 days. Those updates wait on the Dependency Dashboard until someone selects them.
+- **Every entry waits 7 days** and excludes no dependency from it. Dependabot does not apply this wait to security updates.
+- **`ignore` may only hold major versions.** That form does not hide security updates. It is required for `postgres` where that image is used, because a major version needs a data migration.
+- **Images, Python and npm use `fix` or `deps`**, so they cause a release.
+- Options that skip updates or give access to credentials are refused, for example `allow`, `registries` and `target-branch`.
+
+The 7 days of `exclude-newer` in `pyproject.toml` also apply to a security update. If Dependabot cannot open one for that reason, update the package by hand and add it to `exclude-newer-package` in the same pull request.
+
+### Images from outside Docker Hub
+
+Dependabot knows the date of an image only on Docker Hub, so it proposes images of other registries at once. `check_image_ages.py` runs in `repository-gate.yml` and fails until such an image is 7 days old. It reads Dockerfiles, YAML files and shell scripts. The images of the repository owner do not wait.
+
+- **The date** is the moment the image was signed, as recorded by the public log of Sigstore and verified with `gh attestation verify`. The log sets it, so the publisher cannot write an older one. The publisher could still sign an image and make it public later.
+- **An image without such a date fails.** That covers every registry except `ghcr.io`.
+- **When it is too new**, the check says from when it passes. Select "Re-run failed jobs" after that moment.
+
+A security patch that cannot wait needs a recorded exception. Add it to `.github/image-exceptions.json` in the pull request that updates the image:
+
+```json
+[
+  {
+    "image": "ghcr.io/<owner>/<image>:<version>@sha256:<digest>",
+    "evidence": "https://<advisory that this version fixes>",
+    "decision": "<identifier of the recorded decision, such as DEC-1>"
+  }
+]
+```
+
+It lets only that digest through. The check also fails while the file names an image that is no longer used, so remove the exception with the next update.
+
+### Tools of this repository
+
+Dependabot does not read `tools.json` or the images pinned in scripts. `tools-update.yml` looks for newer versions every week and keeps one pull request, `fix(tools): update the pinned tools`. It plans without write access, and a second job accepts only a newer version of the same tool or image.
+
+- **Each file waits 7 days from its own date**, because the files of a release can be replaced. GitHub sets the dates of release files, and Docker Hub sets those of images.
+- **Terraform is never proposed**, because only its publisher dates its files. The summary of the run says when a newer version exists. To update it, wait 7 days, download its files, compare them with the signed `SHA256SUMS`, and change `tools.json` by hand.
 
 ## Versions
 
@@ -224,7 +265,7 @@ A workflow cannot change these. The owner sets them once per public repository:
 6. **Package settings > Change visibility > Public**, after the first image of each repository is published. Also check there that the package is linked to its repository.
 7. **Settings > Rules > Rulesets**, in this repository: a tag ruleset for `v*` that blocks updates and deletions, so a version always names the same commit.
 
-GitHub holds the checks of a pull request opened by `release-please` or the weekly run until someone with write access selects "Approve workflows to run".
+GitHub holds the checks of a pull request opened by `release-please` or a weekly run until someone with write access selects "Approve workflows to run".
 
 ## Development
 
