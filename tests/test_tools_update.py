@@ -278,7 +278,7 @@ def test_wp007_one_pull_request_updates_the_tools_and_the_images(
 
 def test_wp007_an_image_of_two_scripts_is_updated_in_both(images: pytest.MonkeyPatch) -> None:
     github = GitHub()
-    github.files["tests/image-pipeline.sh"] = SCRIPT
+    github.files["tests/image-pipeline.sh"] = f"true\n{SCRIPT}"
     assert propose(images, github, PLAN) == 0
     entries = github.writes["POST", "git/trees"]["tree"]
     new = f"moby/buildkit:v1.1.0@sha256:{NEW}"

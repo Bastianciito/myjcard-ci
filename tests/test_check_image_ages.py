@@ -92,6 +92,7 @@ def test_wp007_an_image_without_an_independent_date_fails(ages: Any, answer: str
         ("run.sh", "crane copy docker://$NAME a\n"),
         ("Dockerfile", f"FROM 10.0.0.1/a/tool:1.0@{DIGEST}\n"),
         ("Dockerfile", f"FROM registry:5000/a/tool:1.0@{DIGEST}\n"),
+        ("Dockerfile", "FROM localhost/a/tool:1.0\n"),
         ("Dockerfile", f"FROM Registry/a/tool:1.0@{DIGEST}\n"),
         ("Dockerfile", "FROM --platform=a \\\n  ghcr.io/a/tool:1.0 \\\n AS a\n"),
         ("Dockerfile", "ARG NAME=a/tool\nFROM ghcr.io/$NAME:1.0\n"),
