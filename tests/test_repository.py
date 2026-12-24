@@ -11,7 +11,12 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 @pytest.mark.parametrize(
     "arguments",
-    [["check_comments.py"], ["check_private_files.py"], ["check_workflows.py", "--public"]],
+    [
+        ["check_comments.py"],
+        ["check_private_files.py"],
+        ["check_workflows.py", "--public"],
+        ["check_dependabot.py"],
+    ],
 )
 def test_wp007_this_repository_passes_its_own_gates(arguments: list[str]) -> None:
     result = run(*arguments)
@@ -95,6 +100,7 @@ def test_wp007_only_release_jobs_can_write() -> None:
         "release-please.release": release,
         "release.release": release,
         "service-release.publish": publish,
+        "tools-update.propose": {"contents", "pull-requests"},
         "service-release.published": {"contents", "pull-requests"},
         "service-release.release": release,
     }

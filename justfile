@@ -30,6 +30,7 @@ gates: (_require "uv" "git" "python3" "curl")
     {{ uv_run }} python check_comments.py
     {{ uv_run }} python check_private_files.py
     {{ uv_run }} python check_workflows.py --public
+    {{ uv_run }} python check_dependabot.py
     [ -x .tools/actionlint ] || python3 install_tools.py .tools actionlint
     .tools/actionlint -config-file policy/actionlint.yaml -shellcheck= -pyflakes=
     [ -x .tools/gitleaks ] || python3 install_tools.py .tools gitleaks
