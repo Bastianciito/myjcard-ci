@@ -91,8 +91,11 @@ def test_wp007_only_release_jobs_can_write() -> None:
     publish = {"id-token", "packages"}
     assert writers == {
         "image-publish.publish": publish,
+        "published-image-scan.propose": {"contents", "pull-requests"},
         "release-please.release": release,
+        "release.release": release,
         "service-release.publish": publish,
+        "service-release.published": {"contents", "pull-requests"},
         "service-release.release": release,
     }
 

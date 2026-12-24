@@ -44,6 +44,17 @@ jobs:
       - name: Run the local gates
         run: just check
 
+  tools:
+    name: Pinned tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install every tool that no other job installs
+        uses: $/setup
+        with:
+          group: none
+          tools: cosign osv-scanner terraform tflint
+
   image-pipeline:
     name: Image pipeline
     runs-on: ubuntu-24.04
