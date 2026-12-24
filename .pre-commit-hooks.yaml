@@ -1,0 +1,14 @@
+- id: no-comments
+  name: no-comments
+  description: Refuses every comment in code and configuration, except tool pragmas.
+  entry: check_comments.py
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: no-private-files
+  name: no-private-files
+  description: Refuses agent guides and internal documents in a public repository.
+  entry: check_private_files.py
+  language: script
+  always_run: true
+  pass_filenames: false

@@ -1,0 +1,33 @@
+name: Published image scan
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scan:
+    name: Scan the published image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: crane syft trivy
+      - name: Scan the image of the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          "$MYJCARD_CI/images/with-registry.sh" "$MYJCARD_CI/images/scan-published.sh" \
+            "$GITHUB_REPOSITORY" "ghcr.io/${GITHUB_REPOSITORY,,}"

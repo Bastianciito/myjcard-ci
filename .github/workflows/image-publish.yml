@@ -1,0 +1,80 @@
+name: Image publish
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Build context, relative to the repository root.
+        type: string
+        default: .
+      image-check:
+        description: Script of the repository that tests the image named by its only argument.
+        type: string
+        required: true
+      version:
+        description: SemVer version of the release, without a prefix.
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: Digest of the published image.
+        value: ${{ jobs.build.outputs.digest }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    uses: ./.github/workflows/image-build.yml
+    with:
+      context: ${{ inputs.context }}
+      image-check: ${{ inputs.image-check }}
+      version: ${{ inputs.version }}
+
+  publish:
+    name: Sign and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: cosign crane
+      - name: Fetch the scanned image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.build.outputs.image-artifact }}
+          path: ${{ runner.temp }}/layout
+      - name: Fetch its SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.build.outputs.sbom-artifact }}
+          path: ${{ runner.temp }}/sbom
+      - name: Sign and publish the image by digest
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_SHA256: ${{ needs.build.outputs.image-sha256 }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          SBOM_SHA256: ${{ needs.build.outputs.sbom-sha256 }}
+          SOURCE_REF: ${{ github.ref }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REVISION: ${{ github.sha }}
+          VERSION: ${{ inputs.version }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          workflow="^https://github\.com/$WORKFLOW_REPOSITORY/\.github/workflows/image-publish\.yml"
+          export SIGNER_IDENTITY_REGEXP="$workflow@[0-9a-f]{40}$"
+          "$MYJCARD_CI/images/with-registry.sh" "$MYJCARD_CI/images/publish.sh" \
+            "$RUNNER_TEMP/layout" "$RUNNER_TEMP/sbom/sbom.spdx.json" \
+            "ghcr.io/${GITHUB_REPOSITORY,,}" "$VERSION" "$DIGEST" "$IMAGE_SHA256" "$SBOM_SHA256" | tee -a "$GITHUB_STEP_SUMMARY"

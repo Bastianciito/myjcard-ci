@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+for argument in "$@"; do
+  [[ "$argument" != spdx-json=* ]] || echo '{"spdxVersion":"SPDX-2.3"}' >"${argument#spdx-json=}"
+done

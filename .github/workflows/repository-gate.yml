@@ -1,0 +1,70 @@
+name: Repository gate
+
+on:
+  workflow_call:
+    inputs:
+      javascript-by-eslint:
+        description: The repository checks JavaScript and TypeScript comments with its own ESLint rule.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  policy:
+    name: Comments, private files and workflow policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          tools: actionlint
+      - name: Refuse comments
+        env:
+          JAVASCRIPT_BY_ESLINT: ${{ inputs.javascript-by-eslint }}
+        run: |
+          options=()
+          [[ "$JAVASCRIPT_BY_ESLINT" != true ]] || options+=(--javascript-by-eslint)
+          "$MYJCARD_CI/check_comments.py" "${options[@]}"
+      - name: Refuse private files in public repositories
+        if: ${{ github.event.repository.private != true }}
+        run: |
+          "$MYJCARD_CI/check_private_files.py"
+      - name: Enforce the workflow policy
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          options=(--public)
+          [[ "$IS_PRIVATE" != true ]] || options=()
+          "$MYJCARD_CI/check_workflows.py" "${options[@]}"
+      - name: Lint the workflows
+        run: actionlint -config-file "$MYJCARD_CI/policy/actionlint.yaml" -shellcheck= -pyflakes=
+
+  secrets:
+    name: Secrets in the whole history
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: gitleaks
+      - name: Scan every commit
+        run: |
+          "$MYJCARD_CI/scan_history.sh" .

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if crane digest "$FAKE_COSIGN_REPOSITORY:$FAKE_COSIGN_VERSION" >/dev/null 2>&1; then
+  tag=tagged
+else
+  tag=untagged
+fi
+printf '%s %s %s\n' "$1" "$tag" "$*" >>"$FAKE_COSIGN_LOG"
+[[ "$1" != "${FAKE_COSIGN_FAILS_ON:-}" ]]

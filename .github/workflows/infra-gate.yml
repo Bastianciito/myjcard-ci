@@ -1,0 +1,71 @@
+name: Infrastructure gate
+
+on:
+  workflow_call:
+    inputs:
+      terraform:
+        description: The repository holds Terraform code and a tf-check recipe.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  repository:
+    uses: ./.github/workflows/repository-gate.yml
+
+  check:
+    name: Local gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          tools: just
+      - name: Run the local gates
+        run: just check
+
+  configuration:
+    name: Configuration scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: trivy
+      - name: Scan the configuration
+        run: |
+          "$MYJCARD_CI/scan_configuration.sh" .
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    if: ${{ inputs.terraform }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          tools: just terraform tflint trivy
+      - name: Check the Terraform code
+        run: just tf-check

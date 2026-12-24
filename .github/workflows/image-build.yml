@@ -1,0 +1,123 @@
+name: Image build
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Build context, relative to the repository root.
+        type: string
+        default: .
+      image-check:
+        description: Script of the repository that tests the image named by its only argument.
+        type: string
+        required: true
+      version:
+        description: SemVer version written to the image labels.
+        type: string
+        default: 0.0.0-unreleased
+    outputs:
+      digest:
+        description: Digest of the image that passed the scan.
+        value: ${{ jobs.scan.outputs.digest }}
+      image-artifact:
+        description: Artifact that holds the scanned image.
+        value: ${{ jobs.build.outputs.artifact }}
+      image-sha256:
+        description: SHA-256 of every file of the scanned image.
+        value: ${{ jobs.scan.outputs.image-sha256 }}
+      sbom-artifact:
+        description: Artifact that holds the SBOM.
+        value: ${{ jobs.scan.outputs.artifact }}
+      sbom-sha256:
+        description: SHA-256 of the SBOM.
+        value: ${{ jobs.scan.outputs.sbom-sha256 }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      artifact: image-${{ github.run_attempt }}
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+      - name: Build the image
+        env:
+          CONTEXT: ${{ inputs.context }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REVISION: ${{ github.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          "$MYJCARD_CI/images/build.sh" "$CONTEXT" "$RUNNER_TEMP/layout" myjcard-candidate:local
+      - name: Read the digest
+        id: digest
+        run: |
+          digest="$("$MYJCARD_CI/images/digest.py" "$RUNNER_TEMP/layout")"
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Test the image
+        env:
+          IMAGE_CHECK: ${{ inputs.image-check }}
+        run: |
+          "./$IMAGE_CHECK" myjcard-candidate:local
+      - name: Hand the image to the scan job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/layout
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  scan:
+    name: Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: build
+    outputs:
+      artifact: sbom-${{ github.run_attempt }}
+      digest: ${{ steps.scan.outputs.digest }}
+      image-sha256: ${{ steps.scan.outputs.image-sha256 }}
+      sbom-sha256: ${{ steps.scan.outputs.sbom-sha256 }}
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: syft trivy
+      - name: Fetch the image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/layout
+      - name: Scan the image and write its SBOM
+        id: scan
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          digest="$("$MYJCARD_CI/images/digest.py" "$RUNNER_TEMP/layout" "$DIGEST")"
+          image="$("$MYJCARD_CI/images/content_hash.py" "$RUNNER_TEMP/layout")"
+          "$MYJCARD_CI/images/scan.sh" "$RUNNER_TEMP/layout" "$RUNNER_TEMP/sbom.spdx.json"
+          sbom="$(shasum -a 256 "$RUNNER_TEMP/sbom.spdx.json" | cut -d ' ' -f 1)"
+          printf 'digest=%s\nimage-sha256=%s\nsbom-sha256=%s\n' "$digest" "$image" "$sbom" >>"$GITHUB_OUTPUT"
+      - name: Hand the SBOM to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sbom-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 1

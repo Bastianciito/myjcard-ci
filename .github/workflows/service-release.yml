@@ -1,0 +1,85 @@
+name: Service release
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Build context, relative to the repository root.
+        type: string
+        default: .
+      image-check:
+        description: Script of the repository that tests the image named by its only argument.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/release-please.yml
+
+  plan:
+    name: Decide whether to publish
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: release
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: crane
+      - name: Look for a release of this commit without an image
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          RELEASE_CREATED: ${{ needs.release.outputs.release-created }}
+        run: |
+          "$MYJCARD_CI/images/with-registry.sh" "$MYJCARD_CI/images/plan-release.sh" \
+            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "ghcr.io/${GITHUB_REPOSITORY,,}" "$RELEASE_CREATED" \
+            >>"$GITHUB_OUTPUT"
+
+  publish:
+    needs: plan
+    if: ${{ needs.plan.outputs.publish == 'true' }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/image-publish.yml
+    with:
+      context: ${{ inputs.context }}
+      image-check: ${{ inputs.image-check }}
+      version: ${{ needs.plan.outputs.version }}
+
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.publish == 'false' }}
+    uses: ./.github/workflows/image-build.yml
+    with:
+      context: ${{ inputs.context }}
+      image-check: ${{ inputs.image-check }}
+
+  published:
+    if: ${{ github.event_name != 'push' }}
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/published-image-scan.yml
