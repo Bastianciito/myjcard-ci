@@ -84,6 +84,7 @@ grep -qF "release 1.2.3 has no readable image" "$work/published.log" || fail "th
 pass wp007_weekly_scan_fails_when_a_release_has_no_image
 expect_plan wp007_new_release_is_published "publish=true,version=1.2.3" true
 expect_plan wp007_failed_release_is_published_when_all_jobs_run_again "publish=true,version=1.2.3" ""
+repository="127.0.0.1:1/example/image" expect_plan wp007_unreachable_registry_is_not_a_missing_image failed ""
 FAKE_GH_TAGGED_COMMIT=1111111 expect_plan wp007_release_of_another_commit_is_not_published \
   "publish=false,version=1.2.3" ""
 FAKE_GH_TAGGED_COMMIT=1111111 expect_plan wp007_new_release_of_another_commit_fails failed true
