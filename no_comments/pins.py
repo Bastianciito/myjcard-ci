@@ -2,11 +2,12 @@ import re
 from pathlib import PurePath
 
 REVISION = r"(?P<revision>[0-9a-f]{40})"
-VERSION = r"(?P<version>v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))"
+NUMBERS = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 ACTION_PIN = re.compile(
-    rf"[ ]*(?:- +)?uses: +(?P<repository>[\w.-]+/[\w.-]+)(?:/[\w./-]+)?@{REVISION} +# {VERSION}"
+    rf"[ ]*(?:- +)?uses: +(?P<repository>[\w.-]+/[\w.-]+)(?:/[\w./-]+)?@{REVISION}"
+    rf" +# (?P<version>v{NUMBERS})"
 )
-HOOK_PIN = re.compile(rf"[ ]*(?:- +)?rev: +{REVISION} +# frozen: {VERSION}")
+HOOK_PIN = re.compile(rf"[ ]*(?:- +)?rev: +{REVISION} +# frozen: (?P<version>v?{NUMBERS})")
 
 
 def is_workflow_or_action(path: PurePath) -> bool:

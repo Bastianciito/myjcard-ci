@@ -70,6 +70,14 @@ def test_wp007_pins_of_another_commit_fail(tmp_path: Path, tagged: str, version:
         assert f"{version} of {ACTION} is" in output
 
 
+def test_wp007_the_tag_of_a_hook_is_compared_as_written(tmp_path: Path, tagged: str) -> None:
+    remote = tmp_path / "github" / ACTION
+    subprocess.run(["git", "-C", str(remote), "tag", "2.0.0", tagged], check=True)
+    assert check(tmp_path / "a", HOOKS, hook(tagged, "2.0.0"))[0] == 0
+    assert check(tmp_path / "b", HOOKS, hook(tagged, "v2.0.0"))[0] == 1
+    assert check(tmp_path / "c", HOOKS, hook(tagged, "1.2.3"))[0] == 1
+
+
 def test_wp007_pins_that_cannot_be_checked_fail(tmp_path: Path, tagged: str) -> None:
     unknown = step(tagged, "v1.2.3", "actions/absent")
     assert check(tmp_path / "a", WORKFLOW, unknown)[0] == 2
@@ -85,6 +93,7 @@ def test_wp007_pins_that_cannot_be_checked_fail(tmp_path: Path, tagged: str) -> 
         ("a/action.yml", f"- uses: a/b@{OTHER} # v1.2.3"),
         (HOOKS, f"rev: {OTHER} # frozen: v1.2.3"),
         (HOOKS, f"rev: {OTHER}  # frozen: v1.2.3"),
+        (HOOKS, f"rev: {OTHER} # frozen: 1.2.3"),
     ],
 )
 def test_wp007_a_version_next_to_a_full_pin_is_not_a_comment(name: str, line: str) -> None:

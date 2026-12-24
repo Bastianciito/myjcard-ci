@@ -222,3 +222,8 @@ def test_wp007_javascript_passes_only_when_eslint_checks_it(suffix: str) -> None
     path = Path(f"a.{suffix}")
     assert scan_file(path, b"const a = 1;\n") != []
     assert scan_file(path, b"const a = 1;\n", javascript_by_eslint=True) == []
+
+
+def test_wp007_a_python_module_named_dockerfile_is_read_as_python() -> None:
+    assert len(scan_file(Path("images/dockerfile.py"), b"a = 1  # b\n")) == 1
+    assert scan_file(Path("images/dockerfile.py"), b'A = "$("\n') == []

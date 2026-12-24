@@ -132,7 +132,7 @@ def scan_file(
 def _scan_for(name: str, suffix: str) -> Scan | None:
     if name.startswith(".env."):
         return scan_env
-    if name.startswith("dockerfile."):
+    if name.startswith("dockerfile.") and suffix != ".py":
         return dockerfile.scan
     if PIP_REQUIREMENTS.fullmatch(name):
         return scan_requirements
