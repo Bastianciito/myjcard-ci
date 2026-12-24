@@ -1,4 +1,6 @@
+import gzip
 import hashlib
+import importlib
 import json
 import os
 import subprocess
@@ -11,6 +13,11 @@ import pytest
 from tests.support import ROOT
 
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
+LAYER_TYPE = "application/vnd.oci.image.layer.v1.tar"
+
+
+def sha256(content: bytes) -> str:
+    return f"sha256:{hashlib.sha256(content).hexdigest()}"
 
 
 def store(layout: Path, content: bytes) -> str:
@@ -21,15 +28,26 @@ def store(layout: Path, content: bytes) -> str:
     return f"sha256:{digest}"
 
 
-def layout_with(layout: Path, *, media_type: str = MANIFEST_TYPE, **layer: Any) -> tuple[str, str]:
-    layer_digest = store(layout, b"layer")
-    manifest = {
-        "mediaType": media_type,
-        "config": {"digest": store(layout, b"{}")},
-        "layers": [{"digest": layer_digest, **layer}],
+def layout_with(
+    layout: Path,
+    *,
+    index: dict[str, Any] | None = None,
+    manifest: dict[str, Any] | None = None,
+    content: bytes = b"layer",
+    diff_ids: list[str] | None = None,
+    **layer: Any,
+) -> tuple[str, str]:
+    layer_digest = store(layout, content)
+    config = {"rootfs": {"diff_ids": [sha256(b"layer")] if diff_ids is None else diff_ids}}
+    document = {
+        "mediaType": MANIFEST_TYPE,
+        "config": {"digest": store(layout, json.dumps(config).encode())},
+        "layers": [{"mediaType": LAYER_TYPE, "digest": layer_digest, **layer}],
+        **(manifest or {}),
     }
-    digest = store(layout, json.dumps(manifest).encode())
-    (layout / "index.json").write_text(json.dumps({"manifests": [{"digest": digest}]}))
+    digest = store(layout, json.dumps(document).encode())
+    entry = {"mediaType": MANIFEST_TYPE, "digest": digest, **(index or {})}
+    (layout / "index.json").write_text(json.dumps({"manifests": [entry]}))
     return digest, layer_digest
 
 
@@ -46,15 +64,17 @@ def run_script(name: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, check=False, capture_output=True, text=True)
 
 
-def raw_layout(layout: Path, *, index: str = "", manifest: str = "", config: str = "{}") -> None:
+def raw_layout(layout: Path, *, index: str = "", manifest: str = "", config: str = "") -> None:
     layer = store(layout, b"layer")
-    config_digest = store(layout, config.encode())
+    rootfs = f'{{"rootfs": {{"diff_ids": ["{layer}"]}}{config}}}'
     digest = store(
         layout,
-        f"""{{"mediaType": "{MANIFEST_TYPE}", "config": {{"digest": "{config_digest}"}},
-        "layers": [{{"digest": "{layer}"}}]{manifest}}}""".encode(),
+        f"""{{"mediaType": "{MANIFEST_TYPE}",
+        "config": {{"digest": "{store(layout, rootfs.encode())}"}},
+        "layers": [{{"mediaType": "{LAYER_TYPE}", "digest": "{layer}"}}]{manifest}}}""".encode(),
     )
-    (layout / "index.json").write_text(f'{{"manifests": [{{"digest": "{digest}"{index}}}]}}')
+    entry = f'"mediaType": "{MANIFEST_TYPE}", "digest": "{digest}"'
+    (layout / "index.json").write_text(f'{{"manifests": [{{{entry}{index}}}]}}')
 
 
 def test_wp007_the_digest_of_a_complete_image_is_printed(tmp_path: Path) -> None:
@@ -86,7 +106,8 @@ def test_wp007_a_missing_or_external_layer_fails(tmp_path: Path) -> None:
 
 
 def test_wp007_image_indexes_fail(tmp_path: Path) -> None:
-    layout_with(tmp_path, media_type="application/vnd.oci.image.index.v1+json")
+    other = {"mediaType": "application/vnd.oci.image.index.v1+json"}
+    layout_with(tmp_path, index=other, manifest=other)
     assert "single-platform" in verify(tmp_path).stderr
 
 
@@ -102,8 +123,8 @@ def test_wp007_a_manifest_that_names_its_layers_twice_fails(tmp_path: Path, name
         {"index": ', "Digest": "sha256:0"'},
         {"index": ', "annotations": {"a": "", "A": ""}'},
         {"manifest": ', "annotations": {"a": [{"b": 1, "B": 2}]}'},
-        {"config": '{"rootfs": {}, "RootFS": {}}'},
-        {"config": '{"config": {"Labels": {"a": "", "A": ""}}}'},
+        {"config": ', "RootFS": {}'},
+        {"config": ', "config": {"Labels": {"a": "", "A": ""}}'},
     ],
 )
 def test_wp007_ambiguous_keys_fail_at_any_depth(tmp_path: Path, document: dict[str, str]) -> None:
@@ -115,7 +136,7 @@ def test_wp007_unambiguous_documents_pass(tmp_path: Path) -> None:
     raw_layout(
         tmp_path,
         index=', "annotations": {"a": ""}',
-        config='{"config": {"Env": []}, "history": [{"a": 1}, {"a": 2}]}',
+        config=', "config": {"Env": []}, "history": [{"a": 1}, {"a": 2}]',
     )
     assert verify(tmp_path).returncode == 0
 
@@ -165,3 +186,77 @@ def test_wp007_the_content_hash_covers_every_path_and_byte(tmp_path: Path) -> No
 
 def test_wp007_an_empty_directory_has_no_content_hash(tmp_path: Path) -> None:
     assert content_hash(tmp_path) == ""
+
+
+def test_wp007_an_image_that_the_index_calls_something_else_fails(tmp_path: Path) -> None:
+    layout_with(tmp_path, index={"mediaType": "application/vnd.oci.image.index.v1+json"})
+    assert "disagree about the media type" in verify(tmp_path).stderr
+
+
+@pytest.mark.parametrize("name", ["manifests", "Manifests", "manife\u017ft\u017f"])
+def test_wp007_an_image_that_is_also_an_index_fails(tmp_path: Path, name: str) -> None:
+    layout_with(tmp_path, manifest={name: []})
+    assert "is also an index" in verify(tmp_path).stderr
+
+
+def test_wp007_a_layer_that_the_config_calls_something_else_fails(tmp_path: Path) -> None:
+    layout_with(tmp_path, diff_ids=[sha256(b"clean")])
+    assert "is not the one of the config" in verify(tmp_path).stderr
+
+
+@pytest.mark.parametrize("diff_ids", [[], [sha256(b"layer")] * 2])
+def test_wp007_a_config_with_another_number_of_layers_fails(
+    tmp_path: Path, diff_ids: list[str]
+) -> None:
+    layout_with(tmp_path, diff_ids=diff_ids)
+    assert "another number of layers" in verify(tmp_path).stderr
+
+
+def test_wp007_compressed_layers_are_checked_unpacked(tmp_path: Path) -> None:
+    compressed: dict[str, Any] = {
+        "content": gzip.compress(b"layer"),
+        "mediaType": f"{LAYER_TYPE}+gzip",
+    }
+    layout_with(tmp_path / "good", **compressed)
+    assert verify(tmp_path / "good").returncode == 0
+    layout_with(tmp_path / "bad", **compressed, diff_ids=[sha256(gzip.compress(b"layer"))])
+    assert "is not the one of the config" in verify(tmp_path / "bad").stderr
+
+
+@pytest.mark.parametrize(
+    ("content", "suffix"),
+    [
+        (gzip.compress(b"layer"), ""),
+        (b"layer", "+gzip"),
+        (b"\x28\xb5\x2f\xfdlayer", ""),
+        (b"layer", "+zstd"),
+        (gzip.compress(b"layer")[:-9], "+gzip"),
+        (b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03broken", "+gzip"),
+    ],
+)
+def test_wp007_layers_that_cannot_be_unpacked_as_declared_fail(
+    tmp_path: Path, content: bytes, suffix: str
+) -> None:
+    diff_ids = [sha256(content)] if not suffix else None
+    layout_with(tmp_path, content=content, mediaType=f"{LAYER_TYPE}{suffix}", diff_ids=diff_ids)
+    result = verify(tmp_path)
+    assert result.returncode == 1
+    assert result.stderr.startswith("image-digest: ")
+
+
+def test_wp007_the_unpacked_size_is_bounded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "images"))
+    digest = importlib.import_module("digest")
+    content = b"\0" * 5000
+    layout_with(
+        tmp_path,
+        content=gzip.compress(content),
+        mediaType=f"{LAYER_TYPE}+gzip",
+        diff_ids=[sha256(content)],
+    )
+    assert digest.verified_digest(tmp_path)
+    monkeypatch.setattr(digest, "MAXIMUM_UNPACKED_BYTES", 4999)
+    with pytest.raises(digest.LayoutError, match="too large"):
+        digest.verified_digest(tmp_path)
