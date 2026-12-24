@@ -5,20 +5,21 @@ import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any
 
-from repository_files import listed_files
+from image_references import (
+    DIGEST,
+    SCHEME,
+    UnreadableError,
+    declared,
+    image_files,
+    read_image,
+    written,
+)
 
 MINIMUM_AGE = timedelta(days=7)
 EXCEPTIONS = ".github/image-exceptions.json"
-DIGEST = r"@sha256:[0-9a-f]{64}"
-IMAGE = re.compile(
-    r"(?<![\w./@:-])(?P<host>(?:[a-z0-9-]+\.)+[a-z]+(?::\d+)?|localhost(?::\d+)?)"
-    rf"/(?P<path>[a-z0-9][a-z0-9./_-]*)(?::[\w.-]+)?(?P<digest>{DIGEST})?(?![\w@])"
-)
-IMAGE_LINE = re.compile(r"\s*(?:FROM\s|COPY\s.*--from=|(?:-\s+)?image:\s)", re.IGNORECASE)
-DOCKER_HUB = {"docker.io", "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com"}
 INDEPENDENT_CLOCKS = {"Tlog", "TimestampAuthority"}
 EVIDENCE = re.compile(r"https://\S+")
 DECISION = re.compile(r"[A-Z]{2,}-\d+")
@@ -36,29 +37,33 @@ def run(*command: str) -> str:
     return result.stdout
 
 
-def external_images(root: Path, own: str) -> dict[str, str]:
+def external_images(root: Path, own: str) -> tuple[dict[str, str], list[str]]:
     found: dict[str, str] = {}
-    for name in listed_files(root, "--cached", "--others", "--exclude-standard"):
-        is_dockerfile = "dockerfile" in PurePath(name).name.lower()
-        is_read = is_dockerfile or name.endswith((".sh", ".yaml", ".yml"))
-        if not is_read or not (root / name).is_file():
-            continue
-        for number, line in enumerate((root / name).read_text().splitlines(), start=1):
-            for match in IMAGE.finditer(line):
-                is_own = f"{match['host']}/{match['path']}".startswith(f"ghcr.io/{own.lower()}/")
-                is_image = match["digest"] or IMAGE_LINE.match(line)
-                if is_image and not is_own and match["host"] not in DOCKER_HUB:
-                    found.setdefault(match[0], f"{name}:{number}")
-    return found
+    unreadable: list[str] = []
+    for name, text in image_files(root):
+        references = list(written(text))
+        try:
+            references += declared(name, text)
+        except UnreadableError as error:
+            unreadable.append(str(error))
+        for reference in references:
+            written_name = SCHEME.sub("", reference.text, count=1)
+            image = read_image(written_name)
+            is_own = written_name.lower().startswith(f"ghcr.io/{own.lower()}/")
+            if not is_own and (image is None or image.registry != "docker.io"):
+                found.setdefault(written_name, f"{name}:{reference.line}")
+    return found, unreadable
 
 
 def logged_date(image: str) -> datetime:
-    match = IMAGE.fullmatch(image)
-    if match is None or match["digest"] is None:
+    parts = read_image(image)
+    if parts is None:
+        raise AgeError("its name must be written in full, without variables")
+    if parts.digest is None:
         raise AgeError("it is not pinned by digest")
-    if match["host"] != "ghcr.io":
+    if parts.registry != "ghcr.io":
         raise AgeError("nobody but its publisher dates the images of this registry")
-    owner = match["path"].partition("/")[0]
+    owner = parts.path.partition("/")[0]
     command = ["gh", "attestation", "verify", f"oci://{image}", "--owner", owner]
     dates = [
         datetime.fromisoformat(stamp["timestamp"])
@@ -89,14 +94,17 @@ def exceptions(root: Path) -> set[str]:
 
 
 def findings(root: Path, own: str, now: datetime) -> list[str]:
-    images = external_images(root, own)
+    images, unreadable = external_images(root, own)
     try:
         excepted = exceptions(root)
     except (AgeError, ValueError) as error:
         return [f"{EXCEPTIONS}: {error}"]
     found = [
-        f"{EXCEPTIONS}: {image} is not used: remove its exception"
-        for image in sorted(excepted - images.keys())
+        *unreadable,
+        *(
+            f"{EXCEPTIONS}: {image} is not used: remove its exception"
+            for image in sorted(excepted - images.keys())
+        ),
     ]
     for image, place in images.items():
         if image in excepted and re.search(f"{DIGEST}$", image):
