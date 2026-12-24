@@ -211,16 +211,30 @@ updates:
         update-types: ["version-update:semver-major"]
 ```
 
-- **Every entry waits 7 days** and excludes no dependency from it. Dependabot does not apply this wait to security updates.
-- **`ignore` may only hold major versions.** That form does not hide security updates. It is required for `postgres` where that image is used, because a major version needs a data migration.
+- **Every entry waits 7 days** and excludes no dependency from it. Dependabot does not apply this wait to security updates, which need their own [setting](#github-settings).
+- **`interval` is `weekly` or `daily`**, and `directory` or `directories` name existing directories.
+- **Everything in use has an entry for its directory**: Dockerfiles that use an image, `uv.lock`, `pnpm-lock.yaml`, `.terraform.lock.hcl`, `.pre-commit-config.yaml` and the workflows. Compose files are not on this list, so review those by hand.
+- **Allowed ecosystems**: `docker`, `docker-compose`, `github-actions`, `npm`, `pip`, `pre-commit`, `terraform` and `uv`.
+- **`ignore` may only hold major versions.** That form does not hide security updates. It is required for `postgres` where that image is used, because a major version needs a data migration. Dependabot names an image by its path without the registry, so `docker.io/library/postgres` needs `library/postgres`.
 - **Images, Python and npm use `fix` or `deps`**, so they cause a release.
+- The file is `.github/dependabot.yml`. A `.github/dependabot.yaml` fails.
 - Options that skip updates or give access to credentials are refused, for example `allow`, `registries` and `target-branch`.
 
 The 7 days of `exclude-newer` in `pyproject.toml` also apply to a security update. If Dependabot cannot open one for that reason, update the package by hand and add it to `exclude-newer-package` in the same pull request.
 
 ### Images from outside Docker Hub
 
-Dependabot knows the date of an image only on Docker Hub, so it proposes images of other registries at once. `check_image_ages.py` runs in `repository-gate.yml` and fails until such an image is 7 days old. It reads Dockerfiles, YAML files and shell scripts. The images of the repository owner do not wait.
+Dependabot knows the date of an image only on Docker Hub, so it proposes images of other registries at once. `check_image_ages.py` runs in `repository-gate.yml` and fails until such an image is 7 days old. The images of the repository owner do not wait.
+
+What it reads:
+
+- **Dockerfiles and Containerfiles**: `FROM`, `COPY --from` and `RUN --mount=…,from=`.
+- **YAML files**: `image:`, `container:` in workflows, `docker://` and `dockerfile_inline`.
+- **Any text of those files and of `.sh` and `.bash` scripts**: names with a digest, `docker://`, and names with both a registry and a tag.
+
+A name in one of those places that holds a variable fails, because nobody can tell which image it is. The exception is a required variable of Compose, such as `${IMAGE:?set IMAGE}`: its value comes from outside the file, and nothing checks it here.
+
+**Not read, so review them by hand**: `.env` files, Terraform, justfiles, Python, JavaScript and scripts without an extension, and in a script a name built from variables or without tag and digest.
 
 - **The date** is the moment the image was signed, as recorded by the public log of Sigstore and verified with `gh attestation verify`. The log sets it, so the publisher cannot write an older one. The publisher could still sign an image and make it public later.
 - **An image without such a date fails.** That covers every registry except `ghcr.io`.
@@ -245,6 +259,7 @@ It lets only that digest through. The check also fails while the file names an i
 Dependabot does not read `tools.json` or the images pinned in scripts. `tools-update.yml` looks for newer versions every week and keeps one pull request, `fix(tools): update the pinned tools`. It plans without write access, and a second job accepts only a newer version of the same tool or image.
 
 - **Each file waits 7 days from its own date**, because the files of a release can be replaced. GitHub sets the dates of release files, and Docker Hub sets those of images.
+- **A failed lookup does not stop the others.** The summary names it, and the run ends red.
 - **Terraform is never proposed**, because only its publisher dates its files. The summary of the run says when a newer version exists. To update it, wait 7 days, download its files, compare them with the signed `SHA256SUMS`, and change `tools.json` by hand.
 
 ## Versions
@@ -255,12 +270,12 @@ Callers pin the commit of a release, never the tag. A fix reaches them when they
 
 ## GitHub settings
 
-A workflow cannot change these. The owner sets them once per public repository:
+A workflow cannot change these. The owner sets them once per public repository. **Private repositories need Dependabot alerts and Dependabot security updates of item 4 too**, because without them nobody learns of a vulnerable dependency there:
 
 1. **Settings > Actions > General > Approval for running fork pull request workflows**: "Require approval for all external contributors".
 2. **Settings > Actions > General > Actions permissions**: "Require actions to be pinned to a full-length commit SHA".
 3. **Settings > Actions > General > Workflow permissions**: "Read repository contents and packages permissions", and "Allow GitHub Actions to create and approve pull requests" for `release-please` in this repository and in those that release an image.
-4. **Settings > Advanced Security**: secret scanning with push protection and Dependabot alerts on; CodeQL default setup off, because these workflows run CodeQL.
+4. **Settings > Advanced Security**: secret scanning with push protection, Dependabot alerts and Dependabot security updates on; CodeQL default setup off, because these workflows run CodeQL. **Security updates are a separate setting from alerts**: without it Dependabot opens no pull request for a vulnerability, and the normal update waits 7 days.
 5. **Settings > Rules > Rulesets**: protect `main`, require a pull request and require the checks of the gate and the image. In this repository, also require "Pinned tools", the only job that installs some of the tools. **Without required checks no gate is binding**: a pull request can edit its own workflow and drop them.
 6. **Package settings > Change visibility > Public**, after the first image of each repository is published. Also check there that the package is linked to its repository.
 7. **Settings > Rules > Rulesets**, in this repository: a tag ruleset for `v*` that blocks updates and deletions, so a version always names the same commit.
