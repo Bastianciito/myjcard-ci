@@ -15,6 +15,9 @@ tools: (_require "python3" "curl")
 
 check: lint typecheck gates test precommit
 
+pins: (_require "uv" "git")
+    {{ uv_run }} python check_pins.py
+
 lint: (_require "uv")
     uv lock --check
     {{ uv_run }} ruff check .

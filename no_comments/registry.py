@@ -26,6 +26,7 @@ from no_comments.delimited import (
     scan_toml,
 )
 from no_comments.finding import Finding
+from no_comments.pins import pin_pattern
 
 BY_NAME: dict[str, Scan] = {
     ".dockerignore": scan_ignore_list,
@@ -122,7 +123,10 @@ def scan_file(
         text = content.decode()
     except UnicodeDecodeError:
         return [Finding(1, "not UTF-8 text")]
-    return scan(text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n"))
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if scan is yaml_source.scan:
+        return yaml_source.scan(text, pin_pattern(path))
+    return scan(text)
 
 
 def _scan_for(name: str, suffix: str) -> Scan | None:

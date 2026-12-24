@@ -125,3 +125,15 @@ def test_wp007_images_are_built_only_from_the_commit_of_the_run() -> None:
     assert steps["Build the image"]["env"]["SOURCE_REVISION"] == "${{ github.sha }}"
     publish = yaml.safe_load((ROOT / ".github/workflows/image-publish.yml").read_text())["jobs"]
     assert publish["publish"]["steps"][-1]["env"]["SOURCE_REVISION"] == "${{ github.sha }}"
+
+
+def test_wp007_every_pin_of_this_repository_names_its_version() -> None:
+    files = [*WORKFLOWS, ROOT / "setup" / "action.yml", ROOT / ".pre-commit-config.yaml"]
+    pins = [
+        line
+        for path in files
+        for line in path.read_text().splitlines()
+        if re.search(r"(?:uses|rev): .*[0-9a-f]{40}", line)
+    ]
+    assert len(pins) > 20
+    assert [line for line in pins if not re.search(r" # (?:frozen: )?v[\d.]+$", line)] == []

@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
 import argparse
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
+from no_comments.pins import is_workflow_or_action
 from repository_files import listed_files
 from workflow_policy.rules import workflow_findings
-
-
-def is_workflow_or_action(name: str) -> bool:
-    path = PurePosixPath(name)
-    is_yaml = path.suffix in {".yml", ".yaml"}
-    return is_yaml and (path.parts[:2] == (".github", "workflows") or path.stem == "action")
 
 
 def check(root: Path, *, is_public: bool) -> list[str]:
@@ -18,7 +13,7 @@ def check(root: Path, *, is_public: bool) -> list[str]:
     return [
         f"{name}: {finding}"
         for name in names
-        if is_workflow_or_action(name) and (root / name).is_file()
+        if is_workflow_or_action(Path(name)) and (root / name).is_file()
         for finding in workflow_findings((root / name).read_text(), is_public=is_public)
     ]
 

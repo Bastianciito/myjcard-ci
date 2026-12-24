@@ -12,15 +12,16 @@ BLOCK_HEADER = re.compile(r"[|>](?:[+-]?[1-9]?|[1-9][+-])(?=[ \t]*(?:$|[ \t]#))"
 BLOCK_KEY = re.compile(r"([\w.-]+)[\"']?[ \t]*:[ \t]*(?:[!&][^ \t]+[ \t]+)*$")
 
 
-def scan(text: str) -> list[Finding]:
-    scanner = Scanner(text)
+def scan(text: str, pin: re.Pattern[str] | None = None) -> list[Finding]:
+    scanner = Scanner(text, pin)
     scanner.run()
     return sorted(comments(scanner.lines) + scanner.problems)
 
 
 class Scanner:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, pin: re.Pattern[str] | None) -> None:
         self.text = text
+        self.pin = pin
         self.position = 0
         self.lines: set[int] = set()
         self.problems: list[Finding] = []
@@ -51,12 +52,17 @@ class Scanner:
         elif character in BLANKS:
             self.position += 1
         elif character == "#" and previous in " \t\n":
-            self.lines.add(self._line())
+            if not self._names_a_pin():
+                self.lines.add(self._line())
             self.position = self._line_end()
         elif self.at_value_start:
             self._value_start(character)
         else:
             self._inside_value(character)
+
+    def _names_a_pin(self) -> bool:
+        line = self.text[self._line_start() : self._line_end()]
+        return self.pin is not None and self.pin.fullmatch(line) is not None
 
     def _line_break(self) -> None:
         if self.flow_depth:

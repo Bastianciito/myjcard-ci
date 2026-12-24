@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up the gates
@@ -47,6 +47,9 @@ jobs:
           options=(--public)
           [[ "$IS_PRIVATE" != true ]] || options=()
           "$MYJCARD_CI/check_workflows.py" "${options[@]}"
+      - name: Check that every pin is the version it names
+        run: |
+          "$MYJCARD_CI/check_pins.py"
       - name: Lint the workflows
         run: actionlint -config-file "$MYJCARD_CI/policy/actionlint.yaml" -shellcheck= -pyflakes=
 
@@ -56,7 +59,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
