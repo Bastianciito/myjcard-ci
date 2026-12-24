@@ -56,7 +56,7 @@ expect_plan() {
   pass "$label"
 }
 
-export SOURCE_REPOSITORY=example/image SOURCE_REVISION=0000000 RUN_REVISION=0000000 SOURCE_REF=refs/heads/main
+export SOURCE_REPOSITORY=example/image SOURCE_REVISION=0000000 SOURCE_REF=refs/heads/main
 export SIGNER_IDENTITY_REGEXP='^https://example\.invalid/$'
 export FAKE_COSIGN_LOG="$work/cosign.log"
 : >"$FAKE_COSIGN_LOG"
@@ -139,8 +139,6 @@ expect_refusal wp007_image_that_was_not_scanned_is_refused "not the one that was
   "$repository" 1.2.3 "sha256:$(printf '0%.0s' {1..64})" "$image_sha256" "$sbom_sha256"
 expect_refusal wp007_sbom_of_another_scan_is_refused "not the one of the scan" \
   "$repository" 1.2.3 "$digest" "$image_sha256" "$(printf '0%.0s' {1..64})"
-RUN_REVISION=1111111 expect_refusal wp007_image_of_another_commit_is_refused "commit of this run" \
-  "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
 FAKE_GH_POSITION=diverged expect_refusal wp007_commit_outside_main_is_refused "is not on main" \
   "$repository" 1.2.3 "$digest" "$image_sha256" "$sbom_sha256"
 expect_refusal wp007_version_that_is_not_semver_is_refused "not a SemVer version" "$repository" latest "$digest" "$image_sha256" "$sbom_sha256"

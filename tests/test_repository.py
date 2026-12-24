@@ -113,3 +113,15 @@ def test_wp007_hooks_run_the_same_gates() -> None:
     for hook in hooks:
         assert (ROOT / hook["entry"]).stat().st_mode & 0o111
         assert hook["language"] == "script"
+
+
+def test_wp007_images_are_built_only_from_the_commit_of_the_run() -> None:
+    for name in ("image-build", "image-publish", "service-release"):
+        workflow = yaml.safe_load((ROOT / f".github/workflows/{name}.yml").read_text())
+        assert "revision" not in workflow[True]["workflow_call"].get("inputs", {})
+    build = yaml.safe_load((ROOT / ".github/workflows/image-build.yml").read_text())["jobs"]
+    steps = {step["name"]: step for step in build["build"]["steps"]}
+    assert steps["Check out the repository"]["with"] == {"persist-credentials": False}
+    assert steps["Build the image"]["env"]["SOURCE_REVISION"] == "${{ github.sha }}"
+    publish = yaml.safe_load((ROOT / ".github/workflows/image-publish.yml").read_text())["jobs"]
+    assert publish["publish"]["steps"][-1]["env"]["SOURCE_REVISION"] == "${{ github.sha }}"

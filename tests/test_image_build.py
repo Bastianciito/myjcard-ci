@@ -31,7 +31,7 @@ def build(directory: Path, layer: str, image_check: str = "") -> Runner:
     check = repository / "check.sh"
     check.write_text(f"#!/usr/bin/env bash\nset -eu\n{image_check}")
     check.chmod(0o755)
-    inputs = {"context": ".", "image-check": "check.sh", "revision": "", "version": "1.2.3"}
+    inputs = {"context": ".", "image-check": "check.sh", "version": "1.2.3"}
     runner = Runner(repository, directory / "work", inputs)
     runner.succeeded = runner.run(WORKFLOW)
     return runner

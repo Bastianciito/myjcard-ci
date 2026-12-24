@@ -67,7 +67,6 @@ jobs:
     with:
       context: ${{ inputs.context }}
       image-check: ${{ inputs.image-check }}
-      revision: ${{ github.sha }}
       version: ${{ needs.plan.outputs.version }}
 
   build:

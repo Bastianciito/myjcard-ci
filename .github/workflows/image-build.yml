@@ -11,10 +11,6 @@ on:
         description: Script of the repository that tests the image named by its only argument.
         type: string
         required: true
-      revision:
-        description: Commit to build. Defaults to the commit of the run.
-        type: string
-        default: ""
       version:
         description: SemVer version written to the image labels.
         type: string
@@ -55,7 +51,6 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
       - name: Set up the gates
         uses: $/setup
@@ -65,7 +60,7 @@ jobs:
         env:
           CONTEXT: ${{ inputs.context }}
           SOURCE_REPOSITORY: ${{ github.repository }}
-          SOURCE_REVISION: ${{ inputs.revision || github.sha }}
+          SOURCE_REVISION: ${{ github.sha }}
           VERSION: ${{ inputs.version }}
         run: |
           "$MYJCARD_CI/images/build.sh" "$CONTEXT" "$RUNNER_TEMP/layout" myjcard-candidate:local

@@ -11,10 +11,6 @@ on:
         description: Script of the repository that tests the image named by its only argument.
         type: string
         required: true
-      revision:
-        description: Commit of the release. It must be on main and be the commit of the run.
-        type: string
-        required: true
       version:
         description: SemVer version of the release, without a prefix.
         type: string
@@ -37,7 +33,6 @@ jobs:
     with:
       context: ${{ inputs.context }}
       image-check: ${{ inputs.image-check }}
-      revision: ${{ inputs.revision }}
       version: ${{ inputs.version }}
 
   publish:
@@ -71,11 +66,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE_SHA256: ${{ needs.build.outputs.image-sha256 }}
           REGISTRY_TOKEN: ${{ github.token }}
-          RUN_REVISION: ${{ github.sha }}
           SBOM_SHA256: ${{ needs.build.outputs.sbom-sha256 }}
           SOURCE_REF: ${{ github.ref }}
           SOURCE_REPOSITORY: ${{ github.repository }}
-          SOURCE_REVISION: ${{ inputs.revision }}
+          SOURCE_REVISION: ${{ github.sha }}
           VERSION: ${{ inputs.version }}
           WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
         run: |

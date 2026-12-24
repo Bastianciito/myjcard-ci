@@ -13,7 +13,6 @@ identity="${SIGNER_IDENTITY_REGEXP:?SIGNER_IDENTITY_REGEXP is required}"
 source_repository="${SOURCE_REPOSITORY:?SOURCE_REPOSITORY is required}"
 source_ref="${SOURCE_REF:?SOURCE_REF is required}"
 source_revision="${SOURCE_REVISION:?SOURCE_REVISION is required}"
-run_revision="${RUN_REVISION:?RUN_REVISION is required}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fail() {
@@ -31,7 +30,6 @@ require_unused_version() {
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "$version is not a SemVer version"
 [[ "$source_ref" == refs/heads/main ]] || fail "images are published from main only"
-[[ "$source_revision" == "$run_revision" ]] || fail "the image was not built from the commit of this run"
 position="$(gh api "repos/$source_repository/compare/main...$source_revision" --jq .status)"
 [[ "$position" == identical || "$position" == behind ]] || fail "$source_revision is not on main"
 image_sha256="$("$here/content_hash.py" "$layout")" || fail "the image files cannot be read"
