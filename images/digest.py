@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import argparse
+import gzip
 import hashlib
 import json
 import re
 import sys
+import zlib
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from content_hash import ContentError, regular_files
 
@@ -14,6 +16,16 @@ MANIFEST_TYPES = {
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 }
+LAYER_IS_GZIP = {
+    "application/vnd.oci.image.layer.v1.tar": False,
+    "application/vnd.oci.image.layer.v1.tar+gzip": True,
+    "application/vnd.docker.image.rootfs.diff.tar": False,
+    "application/vnd.docker.image.rootfs.diff.tar.gzip": True,
+}
+GZIP_MAGIC = b"\x1f\x8b"
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+MAXIMUM_UNPACKED_BYTES = 4 << 30
+CHUNK_BYTES = 1 << 20
 LAYOUT_FILES = {"index.json", "oci-layout"}
 
 
@@ -26,17 +38,60 @@ def verified_digest(layout: Path) -> str:
     manifests = unambiguous_json(layout / "index.json")["manifests"]
     if len(manifests) != 1:
         raise LayoutError("the layout must hold exactly one image")
-    digest = str(manifests[0]["digest"])
+    entry = manifests[0]
+    digest = str(entry["digest"])
     manifest = unambiguous_json(verified_blob(layout, digest))
     if manifest.get("mediaType") not in MANIFEST_TYPES:
         raise LayoutError("the layout must hold a single-platform image")
+    if entry.get("mediaType") != manifest["mediaType"]:
+        raise LayoutError("the index and the image disagree about the media type")
+    if any(key.casefold() == "manifests" for key in manifest):
+        raise LayoutError("the image is also an index")
     config, layers = manifest["config"], manifest["layers"]
     blobs = [verified_descriptor(layout, descriptor) for descriptor in [config, *layers]]
-    unambiguous_json(blobs[0])
+    verify_layer_contents(unambiguous_json(blobs[0]), layers, blobs[1:])
     referenced = {blob.relative_to(layout).as_posix() for blob in blobs}
     if files - referenced - LAYOUT_FILES - {blob_path(digest).as_posix()}:
         raise LayoutError("the layout holds a file that the image does not use")
     return digest
+
+
+def verify_layer_contents(
+    config: dict[str, Any], layers: list[dict[str, Any]], blobs: list[Path]
+) -> None:
+    expected = config["rootfs"]["diff_ids"]
+    if len(expected) != len(layers):
+        raise LayoutError("the image config lists another number of layers")
+    remaining = MAXIMUM_UNPACKED_BYTES
+    for diff_id, layer, blob in zip(expected, layers, blobs, strict=True):
+        actual, size = unpacked_digest(blob, str(layer["mediaType"]), remaining)
+        remaining -= size
+        if actual != diff_id:
+            raise LayoutError(f"the content of {layer['digest']} is not the one of the config")
+
+
+def unpacked_digest(blob: Path, media_type: str, limit: int) -> tuple[str, int]:
+    if media_type not in LAYER_IS_GZIP:
+        raise LayoutError(f"layers of type {media_type} are not supported")
+    with blob.open("rb") as content:
+        start = content.read(len(ZSTD_MAGIC))
+        content.seek(0)
+        if start.startswith(GZIP_MAGIC) != LAYER_IS_GZIP[media_type] or start == ZSTD_MAGIC:
+            raise LayoutError("a layer is not compressed as it declares")
+        if not LAYER_IS_GZIP[media_type]:
+            return bounded_digest(content, limit)
+        with gzip.open(content) as unpacked:
+            return bounded_digest(unpacked, limit)
+
+
+def bounded_digest(content: IO[bytes] | gzip.GzipFile, limit: int) -> tuple[str, int]:
+    digest, size = hashlib.sha256(), 0
+    while chunk := content.read(CHUNK_BYTES):
+        size += len(chunk)
+        if size > limit:
+            raise LayoutError("the unpacked image is too large")
+        digest.update(chunk)
+    return f"sha256:{digest.hexdigest()}", size
 
 
 def unambiguous_json(file: Path) -> dict[str, Any]:
@@ -86,13 +141,15 @@ def main() -> int:
         if arguments.expected is not None and digest != arguments.expected:
             raise LayoutError(f"expected {arguments.expected}, got {digest}")
     except (
-        LayoutError,
-        ContentError,
         AttributeError,
+        ContentError,
+        EOFError,
         KeyError,
+        LayoutError,
+        OSError,
         TypeError,
         ValueError,
-        OSError,
+        zlib.error,
     ) as error:
         sys.stderr.write(f"image-digest: {error}\n")
         return 1

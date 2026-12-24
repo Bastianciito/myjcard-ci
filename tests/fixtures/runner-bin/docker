@@ -17,13 +17,16 @@ def build(arguments: list[str]) -> None:
     blobs = layout / "blobs" / "sha256"
     blobs.mkdir(parents=True)
     layer = store(blobs, (Path(arguments[-1]) / "layer.txt").read_bytes())
+    config = json.dumps({"rootfs": {"type": "layers", "diff_ids": [layer]}}).encode()
+    media_type = "application/vnd.oci.image.manifest.v1+json"
     manifest = {
-        "mediaType": "application/vnd.oci.image.manifest.v1+json",
-        "config": {"digest": store(blobs, b"{}")},
-        "layers": [{"digest": layer}],
+        "mediaType": media_type,
+        "config": {"digest": store(blobs, config)},
+        "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": layer}],
     }
     digest = store(blobs, json.dumps(manifest).encode())
-    (layout / "index.json").write_text(json.dumps({"manifests": [{"digest": digest}]}))
+    index = {"manifests": [{"mediaType": media_type, "digest": digest}]}
+    (layout / "index.json").write_text(json.dumps(index))
 
 
 if sys.argv[1:3] == ["buildx", "build"]:

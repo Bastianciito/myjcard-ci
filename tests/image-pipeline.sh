@@ -45,7 +45,7 @@ expect_refusal() {
 
 scan_published() {
   PATH="$root/tests/fixtures/bin:$PATH" "$root/images/scan-published.sh" \
-    example/image "$repository" >"$work/published.log" 2>&1
+    example/image "$repository" "$work/report.json" >"$work/published.log" 2>&1
 }
 
 expect_plan() {
@@ -84,6 +84,7 @@ grep -qF "release 1.2.3 has no readable image" "$work/published.log" || fail "th
 pass wp007_weekly_scan_fails_when_a_release_has_no_image
 expect_plan wp007_new_release_is_published "publish=true,version=1.2.3" true
 expect_plan wp007_failed_release_is_published_when_all_jobs_run_again "publish=true,version=1.2.3" ""
+repository="127.0.0.1:1/example/image" expect_plan wp007_unreachable_registry_is_not_a_missing_image failed ""
 FAKE_GH_TAGGED_COMMIT=1111111 expect_plan wp007_release_of_another_commit_is_not_published \
   "publish=false,version=1.2.3" ""
 FAKE_GH_TAGGED_COMMIT=1111111 expect_plan wp007_new_release_of_another_commit_fails failed true
@@ -200,5 +201,9 @@ export FAKE_GH_RELEASES='[{"draft":false,"tag_name":"image-v1.2.4"},{"draft":fal
 if scan_published; then
   fail "a vulnerable published image passed the weekly scan"
 fi
+status=0
+scan_published || status=$?
+[[ $status == 3 ]] || fail "a vulnerable image is not told apart from an error"
+jq --exit-status '[.Results[].Vulnerabilities[]?] | length > 0' "$work/report.json" >/dev/null || fail "the report is empty"
 grep -q 'HIGH' "$work/published.log" || { cat "$work/published.log" >&2; fail "the scan failed for another reason"; }
 pass wp007_weekly_scan_fails_for_a_vulnerable_published_image

@@ -26,6 +26,7 @@ from no_comments.delimited import (
     scan_toml,
 )
 from no_comments.finding import Finding
+from no_comments.pins import pin_pattern
 
 BY_NAME: dict[str, Scan] = {
     ".dockerignore": scan_ignore_list,
@@ -55,6 +56,7 @@ BY_SUFFIX: dict[str, Scan] = {
     ".conf": scan_postgres_conf,
     ".css": scan_css,
     ".dockerfile": dockerfile.scan,
+    ".dockerignore": scan_ignore_list,
     ".env": scan_env,
     ".hcl": terraform.scan,
     ".html": scan_markup,
@@ -122,17 +124,21 @@ def scan_file(
         text = content.decode()
     except UnicodeDecodeError:
         return [Finding(1, "not UTF-8 text")]
-    return scan(text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n"))
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if scan is yaml_source.scan:
+        return yaml_source.scan(text, pin_pattern(path))
+    return scan(text)
 
 
 def _scan_for(name: str, suffix: str) -> Scan | None:
     if name.startswith(".env."):
         return scan_env
-    if name.startswith("dockerfile."):
-        return dockerfile.scan
     if PIP_REQUIREMENTS.fullmatch(name):
         return scan_requirements
-    return BY_NAME.get(name) or BY_SUFFIX.get(suffix)
+    known = BY_NAME.get(name) or BY_SUFFIX.get(suffix)
+    if known is None and name.startswith("dockerfile.") and suffix not in SUFFIXES_WITHOUT_COMMENTS:
+        return dockerfile.scan
+    return known
 
 
 def _scan_for_shebang(content: bytes) -> Scan | None:

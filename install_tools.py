@@ -58,7 +58,8 @@ def install(name: str, directory: Path, manifest: dict[str, Any], target: str) -
     asset = tool["assets"].get(target)
     if asset is None:
         raise InstallError(f"{name} has no release pinned for {target}")
-    url = asset["url"].replace("{version}", tool["version"])
+    url = asset["url"].replace("{tag}", asset["tag"])
+    url = url.replace("{version}", asset["tag"].removeprefix("v"))
     content = download(url)
     digest = hashlib.sha256(content).hexdigest()
     if digest != asset["sha256"]:
@@ -81,7 +82,7 @@ def main() -> int:
     try:
         for name in arguments.tools:
             install(name, arguments.directory, manifest, current_platform())
-            sys.stderr.write(f"installed {name} {manifest[name]['version']}\n")
+            sys.stderr.write(f"installed {name}\n")
     except InstallError as error:
         sys.stderr.write(f"install-tools: {error}\n")
         return 1

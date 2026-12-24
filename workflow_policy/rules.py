@@ -27,7 +27,8 @@ def workflow_findings(text: str, *, is_public: bool) -> list[str]:
     try:
         document = load(text)
     except yaml.YAMLError as error:
-        return [f"cannot be parsed: {error.__class__.__name__}"]
+        reason = error.args[0] if len(error.args) == 1 else error.__class__.__name__
+        return [f"cannot be parsed: {reason}"]
     if "runs" in document and "jobs" not in document:
         runs = document["runs"]
         steps = runs.get("steps") if isinstance(runs, dict) else None

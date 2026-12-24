@@ -2,6 +2,11 @@ name: Published image scan
 
 on:
   workflow_call:
+    inputs:
+      context:
+        description: Build context, relative to the repository root.
+        type: string
+        default: .
 
 permissions:
   contents: read
@@ -18,6 +23,10 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      vulnerable: ${{ steps.scan.outputs.vulnerable }}
     steps:
       - name: Set up the gates
         uses: $/setup
@@ -25,9 +34,59 @@ jobs:
           group: none
           tools: crane syft trivy
       - name: Scan the image of the newest release
+        id: scan
         env:
           GH_TOKEN: ${{ github.token }}
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
+          status=0
           "$MYJCARD_CI/images/with-registry.sh" "$MYJCARD_CI/images/scan-published.sh" \
-            "$GITHUB_REPOSITORY" "ghcr.io/${GITHUB_REPOSITORY,,}"
+            "$GITHUB_REPOSITORY" "ghcr.io/${GITHUB_REPOSITORY,,}" "$RUNNER_TEMP/report.json" || status=$?
+          [[ $status == 0 || $status == 3 ]] || exit "$status"
+          echo "vulnerable=$([[ $status == 3 ]] && echo true || echo false)" >>"$GITHUB_OUTPUT"
+      - name: Look for a newer base image and system packages
+        id: plan
+        if: ${{ steps.scan.outputs.vulnerable == 'true' }}
+        env:
+          CONTEXT: ${{ inputs.context }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan="$("$MYJCARD_CI/images/plan_refresh.py" \
+            "$RUNNER_TEMP/report.json" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$CONTEXT/Dockerfile" \
+            "$GITHUB_STEP_SUMMARY")"
+          echo "plan=$plan" >>"$GITHUB_OUTPUT"
+
+  propose:
+    name: Keep the patch pull request up to date
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: scan
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+      - name: Open, replace or close the pull request
+        env:
+          CONTEXT: ${{ inputs.context }}
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.scan.outputs.plan }}
+        run: |
+          "$MYJCARD_CI/images/propose_refresh.py" \
+            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$CONTEXT/Dockerfile" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  verdict:
+    name: Published image needs no patch
+    if: ${{ needs.scan.outputs.vulnerable == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: scan
+    steps:
+      - name: Fail until a patch release replaces the image
+        run: |
+          echo "the published image has a fixable HIGH or CRITICAL vulnerability or a secret, see the scan job" >&2
+          exit 1

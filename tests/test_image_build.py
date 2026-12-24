@@ -62,8 +62,12 @@ def test_wp007_the_calling_repository_cannot_switch_off_the_scan(
 
 
 def test_wp007_the_scan_never_checks_out_the_calling_repository() -> None:
-    for name in ("image-build", "published-image-scan"):
+    for name, job in [
+        ("image-build", "scan"),
+        ("published-image-scan", "scan"),
+        ("published-image-scan", "propose"),
+    ]:
         path = ROOT / ".github" / "workflows" / f"{name}.yml"
-        steps = yaml.safe_load(path.read_text())["jobs"]["scan"]["steps"]
+        steps = yaml.safe_load(path.read_text())["jobs"][job]["steps"]
         assert not any("actions/checkout" in step.get("uses", "") for step in steps)
-        assert "inputs." not in yaml.safe_dump(steps)
+        assert "inputs." not in "".join(step.get("run", "") for step in steps)

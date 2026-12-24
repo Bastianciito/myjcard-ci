@@ -72,3 +72,12 @@ def test_wp007_hostile_scripts_finish_quickly(repeated: str, end: str) -> None:
 def test_wp007_nested_arithmetic_finishes_quickly(name: str) -> None:
     prefix = "RUN " if name == "Dockerfile" else ""
     assert scan_file(PurePath(name), f"{prefix}{'$((' * 100}".encode())
+
+
+def test_wp007_yaml_aliases_are_refused_before_they_grow() -> None:
+    levels = "".join(
+        f"l{level}: &l{level} [{', '.join([f'*l{level - 1}'] * 10)}]\n" for level in range(1, 10)
+    )
+    found = workflow_findings(f"l0: &l0 [{'a, ' * 10}]\n{levels}", is_public=True)
+    assert found == ["cannot be parsed: aliases are not allowed"]
+    assert "aliases" in workflow_findings("a: &a {b: c}\nd:\n  <<: *a\n", is_public=True)[0]

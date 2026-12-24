@@ -16,6 +16,8 @@ class StrictLoader(yaml.SafeLoader):
 
 
 def load(text: str) -> dict[Any, Any]:
+    if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, yaml.SafeLoader)):
+        raise yaml.YAMLError("aliases are not allowed")
     document = yaml.load(text, Loader=StrictLoader)  # noqa: S506
     if not isinstance(document, dict):
         raise yaml.YAMLError("the file is not a mapping")

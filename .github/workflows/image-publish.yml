@@ -51,12 +51,12 @@ jobs:
           group: none
           tools: cosign crane
       - name: Fetch the scanned image
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.build.outputs.image-artifact }}
           path: ${{ runner.temp }}/layout
       - name: Fetch its SBOM
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.build.outputs.sbom-artifact }}
           path: ${{ runner.temp }}/sbom

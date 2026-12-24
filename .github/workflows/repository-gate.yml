@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up the gates
@@ -47,6 +47,17 @@ jobs:
           options=(--public)
           [[ "$IS_PRIVATE" != true ]] || options=()
           "$MYJCARD_CI/check_workflows.py" "${options[@]}"
+      - name: Check that every pin is the version it names
+        run: |
+          "$MYJCARD_CI/check_pins.py"
+      - name: Enforce the update policy
+        run: |
+          "$MYJCARD_CI/check_dependabot.py"
+      - name: Refuse images from outside Docker Hub that are not 7 days old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$MYJCARD_CI/check_image_ages.py" "$GITHUB_REPOSITORY_OWNER"
       - name: Lint the workflows
         run: actionlint -config-file "$MYJCARD_CI/policy/actionlint.yaml" -shellcheck= -pyflakes=
 
@@ -56,7 +67,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
