@@ -56,6 +56,7 @@ BY_SUFFIX: dict[str, Scan] = {
     ".conf": scan_postgres_conf,
     ".css": scan_css,
     ".dockerfile": dockerfile.scan,
+    ".dockerignore": scan_ignore_list,
     ".env": scan_env,
     ".hcl": terraform.scan,
     ".html": scan_markup,
@@ -132,11 +133,12 @@ def scan_file(
 def _scan_for(name: str, suffix: str) -> Scan | None:
     if name.startswith(".env."):
         return scan_env
-    if name.startswith("dockerfile.") and suffix != ".py":
-        return dockerfile.scan
     if PIP_REQUIREMENTS.fullmatch(name):
         return scan_requirements
-    return BY_NAME.get(name) or BY_SUFFIX.get(suffix)
+    known = BY_NAME.get(name) or BY_SUFFIX.get(suffix)
+    if known is None and name.startswith("dockerfile.") and suffix not in SUFFIXES_WITHOUT_COMMENTS:
+        return dockerfile.scan
+    return known
 
 
 def _scan_for_shebang(content: bytes) -> Scan | None:
