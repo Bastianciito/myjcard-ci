@@ -4,17 +4,17 @@ Reusable GitHub Actions workflows and the `no-comments` checker shared by the my
 
 ## Workflows
 
-Call a workflow from a job, pinned by the full commit SHA of this repository. Grant the job exactly the permissions of the table: a called workflow can only lower them.
+Call a workflow from a job, pinned by the full commit SHA of a release of this repository, with its version next to it. Grant the job exactly the permissions of the table: a called workflow can only lower them.
 
 | Workflow | What it does | Inputs | Permissions of the calling job |
 |----------|--------------|--------|--------------------------------|
-| `api-gate.yml` | Repository gate, `just check`, `pip-audit`, OSV-Scanner, CodeQL | `database-image` (by digest) | `contents: read`, `security-events: write` |
+| `api-gate.yml` | Repository gate, `just check`, `pip-audit`, OSV-Scanner, CodeQL | `database-image` (by digest) or `database-revision` | `contents: read`, `security-events: write` |
 | `web-gate.yml` | Repository gate, `just check`, `pnpm audit --prod`, OSV-Scanner, CodeQL | none | `contents: read`, `security-events: write` |
 | `db-gate.yml` | Repository gate, `just check`, Trivy configuration scan | none | `contents: read` |
 | `infra-gate.yml` | Repository gate, `just check`, Trivy configuration scan, optional `just tf-check` | `terraform` | `contents: read` |
 | `repository-gate.yml` | Comments, private files, workflow policy, `actionlint`, gitleaks over the whole history | `javascript-by-eslint` | `contents: read` |
 | `image-build.yml` | Builds for amd64 and tests; a second job scans with Trivy and writes an SBOM; publishes nothing | `context`, `image-check` | `contents: read` |
-| `published-image-scan.yml` | Scans the published image of the newest release | none | `contents: read`, `packages: read` |
+| `published-image-scan.yml` | Scans the published image of the newest release and proposes its patch | `context` | `contents: write`, `packages: read`, `pull-requests: write` |
 | `service-release.yml` | `release-please`; publishes the image of a release that has none and only builds and scans it otherwise; outside a push it also scans the published image | `context`, `image-check` | `contents`, `issues`, `pull-requests`, `id-token` and `packages`: `write` |
 
 `service-release.yml` uses `release-please.yml` and `image-publish.yml`, which can also be called alone.
@@ -35,15 +35,22 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: Bastianciito/myjcard-ci/.github/workflows/web-gate.yml@<commit sha>
+    uses: Bastianciito/myjcard-ci/.github/workflows/web-gate.yml@<commit sha> # v0.1.0
 
   image:
-    uses: Bastianciito/myjcard-ci/.github/workflows/image-build.yml@<commit sha>
+    uses: Bastianciito/myjcard-ci/.github/workflows/image-build.yml@<commit sha> # v0.1.0
     with:
       image-check: scripts/image-smoke.sh
 ```
 
 `image-check` is a script of the calling repository. It gets the name of the local image as its only argument.
+
+### The database of the API gate
+
+`api-gate.yml` needs exactly one of these inputs:
+
+- **`database-image`**: the published image, pinned by digest. This is the normal form.
+- **`database-revision`**: a full commit SHA on `main` of `myjcard-db`. The gate builds the image from it, so the same integration tests run before the first image is published. Any other commit is refused.
 
 ### Release from `main`
 
@@ -68,7 +75,7 @@ jobs:
       issues: write
       packages: write
       pull-requests: write
-    uses: Bastianciito/myjcard-ci/.github/workflows/service-release.yml@<commit sha>
+    uses: Bastianciito/myjcard-ci/.github/workflows/service-release.yml@<commit sha> # v0.1.0
     with:
       image-check: scripts/image-smoke.sh
 ```
@@ -83,10 +90,28 @@ The scan runs in its own job, which never holds the code of the calling reposito
 
 It does two independent things:
 
-- **It scans the published image**, the one of the newest release, by digest. The run turns red when that image has a fixable HIGH or CRITICAL vulnerability, even when a rebuild would already be clean. It publishes nothing: the fix ships with the next release.
+- **It scans the published image**, the one of the newest release, by digest. The run turns red when that image has a fixable HIGH or CRITICAL vulnerability, even when a rebuild would already be clean. It then proposes the patch, as described below.
 - **It rebuilds and scans the image of `main`.** Base images are pinned by digest, so the rebuild gets new system packages but not a new base.
 
 Before the first release there is no published image, so the scan passes and says so. A release without a readable image turns the run red, because its publication failed.
+
+### The patch of a vulnerable image
+
+When the published image has a fixable vulnerability, the weekly run opens one pull request, `fix(image): update the base image and system packages`, or replaces the one that is open. It changes only:
+
+- the digest of the base image of the final stage, to the newest one of the same tag;
+- the version of the system packages pinned as `name=version` in that stage.
+
+If nothing is pinned to an old version, its commit is empty: building the image again installs the fixed packages. It is not opened when an open release pull request would already do that.
+
+**It never merges.** The newest base can be less than 7 days old, and merging it is how a person approves that exemption. The steps are:
+
+1. Read the vulnerabilities and the changes in the pull request.
+2. Select "Approve workflows to run" and wait for the image check, which builds and scans the change.
+3. Merge it. `release-please` then opens or updates its release pull request.
+4. Merge the release pull request. That publishes the patched image.
+
+It cannot fix a vulnerable application dependency, a file copied from another stage or a tag that its publisher no longer rebuilds. Renovate proposes the first two; the last one needs a new tag. The run stays red until a release fixes the image.
 
 ### When a release fails
 
@@ -122,7 +147,7 @@ The comments and private files gates also run as `pre-commit` hooks. They need P
 
 ```yaml
 - repo: https://github.com/Bastianciito/myjcard-ci
-  rev: <commit sha>
+  rev: <commit sha> # frozen: v0.1.0
   hooks:
     - id: no-comments
     - id: no-private-files
@@ -133,14 +158,20 @@ The comments and private files gates also run as `pre-commit` hooks. They need P
 It fails on any comment, docstring or commented-out code in Python, shell, SQL, Terraform, YAML, Dockerfile, Caddyfile, `justfile`, TOML, JSON, CSS, Alloy, environment and ignore files. It also fails on a file type it has no rule for and on a quote it cannot follow.
 
 - Allowed: a shebang on the first line, `# noqa: <rule>` and `# type: ignore[<code>]`.
+- Also allowed, with nothing else on the line: `# vX.Y.Z` after `uses: <action>@<commit SHA>` in a workflow or action, and `# frozen: vX.Y.Z` after `rev: <commit SHA>` in `.pre-commit-config.yaml`.
 - JavaScript and TypeScript are refused unless the repository checks them with its own ESLint rule and passes `--javascript-by-eslint` (`args: [--javascript-by-eslint]` in the hook).
 - `uv.lock`, `pnpm-lock.yaml` and `.terraform.lock.hcl` are generated and exempt. A repository cannot exempt its own files.
 - Heredocs and YAML block texts are data: only their whole-line `#` comments fail. `run` and `script` blocks are read as shell.
+
+### Versions of the pins
+
+`check_pins.py` asks GitHub whether each of those versions is the commit it stands next to. It runs in `repository-gate.yml` and, in this repository, with `just pins`. It needs the network, so `just check` does not run it. Without the network it fails and says so; it never passes unchecked.
 
 ### Workflow policy
 
 `check_workflows.py` fails when a workflow or action:
 
+- cannot be parsed, repeats a key or uses a YAML alias;
 - uses an action that is not pinned by a full commit SHA, or an image that is not pinned by digest;
 - has default permissions other than `contents: read`, or gives write permissions to a workflow that runs on pull requests or on pushes outside `main` (`security-events` excepted);
 - has a trigger other than `pull_request`, `push`, `schedule`, `workflow_call` and `workflow_dispatch`;
@@ -152,18 +183,46 @@ It fails on any comment, docstring or commented-out code in Python, shell, SQL, 
 
 It also looks for scripts that print the environment, configuration or secrets. That part is a safety net against mistakes: no list of commands is complete, and it reads the workflow files, not the scripts they call. Review is what stops a deliberate leak.
 
+## Renovate
+
+[`default.json`](default.json) is the shared preset. A repository uses it with this `renovate.json`:
+
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>Bastianciito/myjcard-ci"]
+}
+```
+
+- Third-party versions wait 7 days. Security fixes and the submodules of the umbrella repository do not wait.
+- Nothing merges on its own.
+- Base images and runtime dependencies use `fix`, so they cause a release. Workflows use `ci`, except in this repository, where they are the product.
+- `.nvmrc` and the Node.js base image move in one pull request.
+- `tools.json` and the images pinned in scripts are updated too. The hashes of Terraform are updated by hand, because it is not published on GitHub.
+- A registry that gives no date, such as `ghcr.io`, cannot prove the 7 days. Those updates wait on the Dependency Dashboard until someone selects them.
+
+It needs the [Renovate GitHub App](https://github.com/apps/renovate), installed only on the myjcard repositories. `GITHUB_TOKEN` is not enough, because it cannot change workflow files.
+
+## Versions
+
+`release-please` keeps a release pull request open. Merging it creates the tag, the GitHub release and `CHANGELOG.md`. The first version is `v0.1.0`. While the version is `0.x`, a breaking change raises the minor number.
+
+Callers pin the commit of a release, never the tag. A fix reaches them when they move to its commit.
+
 ## GitHub settings
 
 A workflow cannot change these. The owner sets them once per public repository:
 
 1. **Settings > Actions > General > Approval for running fork pull request workflows**: "Require approval for all external contributors".
 2. **Settings > Actions > General > Actions permissions**: "Require actions to be pinned to a full-length commit SHA".
-3. **Settings > Actions > General > Workflow permissions**: "Read repository contents and packages permissions", and "Allow GitHub Actions to create and approve pull requests" for `release-please` in the repositories that release an image.
+3. **Settings > Actions > General > Workflow permissions**: "Read repository contents and packages permissions", and "Allow GitHub Actions to create and approve pull requests" for `release-please` in this repository and in those that release an image.
 4. **Settings > Advanced Security**: secret scanning with push protection and Dependabot alerts on; CodeQL default setup off, because these workflows run CodeQL.
 5. **Settings > Rules > Rulesets**: protect `main`, require a pull request and require the checks of the gate and the image. **Without required checks no gate is binding**: a pull request can edit its own workflow and drop them.
 6. **Package settings > Change visibility > Public**, after the first image of each repository is published. Also check there that the package is linked to its repository.
 
-GitHub holds the checks of a pull request opened by `release-please` until someone with write access selects "Approve workflows to run".
+7. **Settings > Rules > Rulesets**, in this repository: a tag ruleset for `v*` that blocks updates and deletions, so a version always names the same commit.
+
+GitHub holds the checks of a pull request opened by `release-please` or the weekly run until someone with write access selects "Approve workflows to run".
 
 ## Development
 
@@ -179,6 +238,7 @@ just image-check
 - `just hooks` installs the `pre-commit` and `commit-msg` git hooks.
 - `just check` runs every local gate.
 - `just tools` installs the pinned tools of `tools.json` in `.tools`, after checking their hash.
+- `just pins` checks the version next to each pin against GitHub.
 - `just image-check` builds, scans and publishes test images to a throwaway local registry.
 
 ## Contributing
