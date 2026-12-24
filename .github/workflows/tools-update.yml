@@ -1,0 +1,59 @@
+name: Tools update
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tools-update
+
+jobs:
+  plan:
+    name: Look for newer tools and images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+          tools: crane
+      - name: Plan the update
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan="$("$MYJCARD_CI/images/plan_tools.py" "$GITHUB_STEP_SUMMARY")"
+          echo "plan=$plan" >>"$GITHUB_OUTPUT"
+
+  propose:
+    name: Keep the update pull request up to date
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: plan
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Set up the gates
+        uses: $/setup
+        with:
+          group: none
+      - name: Open, replace or close the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: |
+          "$MYJCARD_CI/images/propose_tools.py" "$GITHUB_REPOSITORY" "$GITHUB_SHA" |
+            tee -a "$GITHUB_STEP_SUMMARY"
