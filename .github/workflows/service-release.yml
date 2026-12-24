@@ -80,6 +80,9 @@ jobs:
   published:
     if: ${{ github.event_name != 'push' }}
     permissions:
-      contents: read
+      contents: write
       packages: read
+      pull-requests: write
     uses: ./.github/workflows/published-image-scan.yml
+    with:
+      context: ${{ inputs.context }}

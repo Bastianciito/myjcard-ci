@@ -45,7 +45,7 @@ expect_refusal() {
 
 scan_published() {
   PATH="$root/tests/fixtures/bin:$PATH" "$root/images/scan-published.sh" \
-    example/image "$repository" >"$work/published.log" 2>&1
+    example/image "$repository" "$work/report.json" >"$work/published.log" 2>&1
 }
 
 expect_plan() {
@@ -200,5 +200,9 @@ export FAKE_GH_RELEASES='[{"draft":false,"tag_name":"image-v1.2.4"},{"draft":fal
 if scan_published; then
   fail "a vulnerable published image passed the weekly scan"
 fi
+status=0
+scan_published || status=$?
+[[ $status == 3 ]] || fail "a vulnerable image is not told apart from an error"
+jq --exit-status '[.Results[].Vulnerabilities[]?] | length > 0' "$work/report.json" >/dev/null || fail "the report is empty"
 grep -q 'HIGH' "$work/published.log" || { cat "$work/published.log" >&2; fail "the scan failed for another reason"; }
 pass wp007_weekly_scan_fails_for_a_vulnerable_published_image
