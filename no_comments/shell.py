@@ -32,6 +32,7 @@ class Scanner:
         self.lines: set[int] = set()
         self.problems: list[Finding] = []
         self.pending: list[Heredoc] = []
+        self.not_arithmetic: set[int] = set()
 
     def run(self) -> None:
         if self.text.startswith("#!"):
@@ -300,6 +301,8 @@ class Scanner:
         self._unterminated(start, "parameter expansion")
 
     def _arithmetic(self, opener_length: int) -> bool:
+        if self.position in self.not_arithmetic:
+            return False
         saved = (self.position, set(self.lines), list(self.problems), list(self.pending))
         self.position += opener_length
         depth = 0
@@ -313,6 +316,7 @@ class Scanner:
             depth += {"(": 1, ")": -1}.get(character, 0)
             self._quoted_or_character()
         self.position, self.lines, self.problems, self.pending = saved
+        self.not_arithmetic.add(self.position)
         return False
 
 

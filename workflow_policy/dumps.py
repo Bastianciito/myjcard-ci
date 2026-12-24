@@ -5,8 +5,8 @@ COMMAND_START = (
     r"|\b\w*sh[ \t]+-[a-z]*c[ \t]+[\"']?)[ \t]*"
 )
 COMMAND_END = r"(?=[ \t]*(?:$|[;&|)}`<>\"']))"
-ENV_ARGUMENTS = r"(?:[ \t]+(?:-u[ \t]+\S+|-[^ \t;&|)\"']+|\w+=[^ \t;&|)]*))*"
-MASKED_VARIABLE = r"\$\{?!?\w*(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY)\w*"
+ENV_ARGUMENTS = r"(?:[ \t]+(?:-u[ \t]+\S+|-(?!u[ \t])[^ \t;&|)\"']+|\w+=[^ \t;&|)]*))*"
+MASKED_VARIABLE = r"\$\{?!?\w*(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY)"
 
 DUMP_PATTERNS = {
     "prints the environment": re.compile(

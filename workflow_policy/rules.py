@@ -17,8 +17,9 @@ PINNED_ACTION = re.compile(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}")
 SAME_REPOSITORY = ("./", "$/")
 CHECKOUT = re.compile(r"actions/checkout@", re.IGNORECASE)
 SECRETS_CONTEXT = re.compile(r"\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)", re.IGNORECASE)
-EXPRESSION = re.compile(r"\$\{\{(?:'(?:''|[^'])*'|[^'])*?\}\}", re.DOTALL)
-STRING_LITERAL = re.compile(r"'(?:''|[^'])*'")
+EXPRESSION = re.compile(r"\$\{\{(?:'[^']*(?:'|\Z)|[^'])*?(?:\}\}|\Z)")
+STRING_LITERAL = re.compile(r"'[^']*'")
+LONGEST_SCRIPT_LINE = 1000
 WRITES_ALLOWED_OUTSIDE_MAIN = {"security-events"}
 
 
@@ -39,7 +40,7 @@ def workflow_findings(text: str, *, is_public: bool) -> list[str]:
             *_job_findings(document),
         ]
     if is_public:
-        found += _secret_findings(document)
+        found += _public_repository_findings(document)
     found += [
         f"{path}: dumps a whole context"
         for path, value in strings(document)
@@ -192,6 +193,9 @@ def _script_findings(script: str, path: str) -> Iterator[str]:
     if "${{" in script:
         yield f"{path}: an expression is interpolated into a script, pass it through env"
     joined = script.replace("\\\n", " ")
+    if any(len(line) > LONGEST_SCRIPT_LINE for line in joined.split("\n")):
+        yield f"{path}: a line is longer than {LONGEST_SCRIPT_LINE} characters"
+        return
     if unpinned_images(joined):
         yield f"{path}: docker runs or pulls an image that is not pinned by digest"
     if runs_a_download(joined):
@@ -200,7 +204,7 @@ def _script_findings(script: str, path: str) -> Iterator[str]:
         yield f"{path}: {reason}"
 
 
-def _secret_findings(document: Mapping) -> Iterator[str]:
+def _public_repository_findings(document: Mapping) -> Iterator[str]:
     jobs = document.get("jobs")
     for name, job in jobs.items() if isinstance(jobs, dict) else []:
         if isinstance(job, dict) and "secrets" in job:
