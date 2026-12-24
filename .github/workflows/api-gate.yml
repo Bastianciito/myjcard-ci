@@ -4,9 +4,15 @@ on:
   workflow_call:
     inputs:
       database-image:
-        description: Database image of the integration tests, pinned by digest.
+        description: Published database image of the integration tests, pinned by digest.
         type: string
-        required: true
+        default: ""
+      database-revision:
+        description: >-
+          Commit of the main branch of the database repository to build the image from.
+          Use it instead of database-image until an image is published.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -40,16 +46,18 @@ jobs:
         uses: $/setup
         with:
           tools: just
-      - name: Pull the database image
+      - name: Get the database image
+        id: database
         env:
           DATABASE_IMAGE: ${{ inputs.database-image }}
+          DATABASE_REVISION: ${{ inputs.database-revision }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$DATABASE_IMAGE" =~ ^[a-z0-9./_-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] ||
-            { echo "database-image must be pinned by digest" >&2; exit 1; }
-          docker pull --quiet "$DATABASE_IMAGE"
+          image="$("$MYJCARD_CI/images/database-image.sh" "$GITHUB_REPOSITORY_OWNER/myjcard-db")"
+          echo "image=$image" >>"$GITHUB_OUTPUT"
       - name: Run the local gates
         env:
-          MYJCARD_TEST_DB_IMAGE: ${{ inputs.database-image }}
+          MYJCARD_TEST_DB_IMAGE: ${{ steps.database.outputs.image }}
         run: just check
 
   dependencies:
