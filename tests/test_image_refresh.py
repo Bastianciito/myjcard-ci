@@ -32,8 +32,8 @@ PACKAGE_CHANGE = {"old": "libc6=5", "new": "libc6=7"}
 PLAN = {
     "changes": [BASE_CHANGE, PACKAGE_CHANGE],
     "created": "2026-12-19",
-    "fixed": ["CVE-2026-1"],
-    "remaining": ["CVE-2026-2"],
+    "fixed": ["CVE-2026-1 in openssl"],
+    "remaining": ["CVE-2026-1 in zlib1g"],
 }
 
 
@@ -98,6 +98,7 @@ class Registry:
                 pin != "-" and candidate > int(pin),
                 fixed != "-" and image.installed.get(name, 0) >= int(fixed),
                 fixed != "-" and candidate >= int(fixed),
+                "-" not in {pin, fixed} and int(pin) >= int(fixed),
             ]
             words = "|".join("yes" if answer else "no" for answer in answers)
             lines += f"{name}|{fixed}|{candidate or ''}|{words}\n"
@@ -131,8 +132,8 @@ def test_wp007_a_newer_base_and_newer_pins_are_proposed_when_they_fix_the_image(
     assert result.plan == {
         "changes": [BASE_CHANGE, PACKAGE_CHANGE],
         "created": "2026-12-19",
-        "fixed": ["CVE-2026-1", "CVE-2026-2"],
-        "remaining": ["CVE-2026-3"],
+        "fixed": ["CVE-2026-1 in openssl", "CVE-2026-2 in libc6"],
+        "remaining": ["CVE-2026-3 in zlib1g"],
     }
     assert "the pin `zlib1g=5` has no fixed version to move to" in result.summary
 
@@ -156,6 +157,13 @@ def test_wp007_an_open_release_is_named_only_when_main_already_has_the_fix(plan:
     assert "Merge the open release pull request to ship what is already fixed" in summary
     pinned = Registry(DOCKERFILE.replace("libc6=5", "libc6=7"), PATCHED)
     assert "Publish a release to ship" in plan(pinned, report("libc6")).summary
+
+
+def test_wp007_a_pin_that_already_has_the_fix_only_needs_a_release(plan: Any) -> None:
+    registry = Registry(DOCKERFILE.replace("libc6=5", "libc6=6"), PATCHED)
+    code, content, summary = plan(registry, report("libc6"))
+    assert (code, content) == (0, None)
+    assert "Publish a release to ship" in summary
 
 
 def test_wp007_an_open_release_does_not_hide_a_change_that_fixes_the_image(plan: Any) -> None:
@@ -251,7 +259,11 @@ class GitHub:
             return {"sha": f"new-{name}", "html_url": "https://example.invalid/1"}
         if name == "pulls":
             assert query == "state=open&base=main&head=a:image-refresh"
-            return [{"number": 7}] if self.has_pull else []
+            other = {"ref": "other", "repo": {"full_name": "a/b"}}
+            fork = {"ref": "image-refresh", "repo": {"full_name": "a/c"}}
+            own = {"ref": "image-refresh", "repo": {"full_name": "a/b"}}
+            heads = [other, fork, *([own] if self.has_pull else [])]
+            return [{"number": number, "head": head} for number, head in enumerate(heads, 5)]
         return {
             "git/ref/heads/main": {"object": {"sha": self.main}},
             "contents/Dockerfile": {"content": base64.b64encode(DOCKERFILE.encode()).decode()},
@@ -265,7 +277,7 @@ class GitHub:
 
 def propose(images: pytest.MonkeyPatch, github: GitHub, content: dict[str, Any] | None) -> int:
     module = importlib.import_module("propose_refresh")
-    images.setattr(module, "api", github)
+    images.setattr(importlib.import_module("pull_request"), "api", github)
     images.setenv("PLAN", json.dumps(content) if content else "")
     images.setattr("sys.argv", ["propose", "a/b", MAIN, "./Dockerfile"])
     result: int = module.main()
@@ -296,8 +308,8 @@ def test_wp007_the_patch_is_proposed_and_never_merged(
     assert commit["message"].startswith("fix(image): ")
     assert commit["parents"] == [MAIN]
     body = github.writes[pull]["body"]
-    assert "published image: CVE-2026-1." in body
-    assert "It does not fix: CVE-2026-2." in body
+    assert "published image: CVE-2026-1 in openssl." in body
+    assert "It does not fix: CVE-2026-1 in zlib1g." in body
     assert "built on 2026-12-19" in body
     assert "The merge does not replace that record" in body
 
@@ -315,7 +327,7 @@ def test_wp007_a_pull_request_that_is_no_longer_the_patch_is_closed(
     assert propose(images, github, None) == 0
     assert list(github.writes) == [("PATCH", "pulls/7")]
     assert github.writes["PATCH", "pulls/7"]["state"] == "closed"
-    assert "no longer the patch" in github.writes["PATCH", "pulls/7"]["body"]
+    assert "no longer needed" in github.writes["PATCH", "pulls/7"]["body"]
     without_pull = GitHub()
     assert propose(images, without_pull, None) == 0
     assert without_pull.writes == {}
@@ -340,6 +352,7 @@ def test_wp007_a_run_of_an_older_main_changes_nothing(images: pytest.MonkeyPatch
         {"changes": []},
         {"fixed": []},
         {"fixed": ["@someone"]},
+        {"fixed": ["CVE-2026-1"]},
         {"remaining": ["@someone"]},
         {"created": "today @someone"},
     ],

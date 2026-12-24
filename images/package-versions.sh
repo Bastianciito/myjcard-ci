@@ -17,8 +17,10 @@ while [ "$#" -gt 0 ]; do
   if [ -n "$candidate" ]; then
     source="$(apt-cache show --no-all-versions "$name=$candidate" | sed -n 's/^Source: .* (\(.*\))$/\1/p')"
   fi
+  pin_fixed=no
+  [ -n "$source" ] || pin_fixed="$(at_least "${pinned#-}" "$fixed")"
   newer="$(at_least "$candidate" "$pinned")"
   [ "$candidate" != "$pinned" ] || newer=no
-  printf '%s|%s|%s|%s|%s|%s\n' "$name" "$fixed" "$candidate" "$newer" \
-    "$(at_least "$installed" "$fixed")" "$(at_least "${source:-$candidate}" "$fixed")"
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$name" "$fixed" "$candidate" "$newer" \
+    "$(at_least "$installed" "$fixed")" "$(at_least "${source:-$candidate}" "$fixed")" "$pin_fixed"
 done

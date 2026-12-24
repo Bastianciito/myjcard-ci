@@ -29,6 +29,8 @@ def pins(dockerfile: Any, body: str) -> tuple[list[str], list[str]]:
         f"FROM {BASE} AS a\nFROM A",
         f"FROM {BASE}\nRUN cat <<EOF\nFROM other\nEOF",
         f"FROM {BASE}\nRUN true \\\n\n  && true",
+        f"FROM {BASE}\nRUN cat <<EOF\n  EOF\nFROM other\nEOF",
+        f"FROM {BASE}\nRUN cat <<-EOF\nFROM other\n\t\tEOF",
     ],
 )
 def test_wp007_the_final_base_is_found(dockerfile: Any, text: str) -> None:
@@ -66,6 +68,7 @@ def test_wp007_a_base_that_is_not_understood_is_an_error(dockerfile: Any, text: 
         ("RUN apt install b1=1.0; true", ["b1=1.0"]),
         ("RUN <<EOF\napt-get install b1=1.0\nX=1 true\nEOF", ["b1=1.0"]),
         ("RUN apt-get -o A=1 install -o B=2 b1=1.0", ["b1=1.0"]),
+        ("RUN apt-get update -o A=1", []),
         ("ENV perl=5\nRUN perl=5 true\nLABEL a1=1", []),
     ],
 )
@@ -80,6 +83,12 @@ def test_wp007_pins_that_cannot_be_read_are_reported(dockerfile: Any, pin: str) 
     assert pins(dockerfile, f"RUN apt-get install {pin} bar=1") == (["bar=1"], [pin])
     exec_form = f'RUN ["apt-get", "install", {pin}]'
     assert pins(dockerfile, exec_form) == ([], [exec_form.removeprefix("RUN ")])
+
+
+def test_wp007_a_pin_of_two_stages_can_change_its_length(dockerfile: Any) -> None:
+    text = f"FROM {BASE} AS a\nRUN apt-get install foo=1.9 bar=1\n"
+    text += f"FROM {BASE}\nRUN apt-get install foo=1.9 bar=1\n"
+    assert dockerfile.replaced(text, "foo=1.9", "foo=1.10") == text.replace("1.9", "1.10")
 
 
 def test_wp007_only_images_and_installed_pins_are_replaced(dockerfile: Any) -> None:

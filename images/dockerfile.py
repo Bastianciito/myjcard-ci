@@ -4,7 +4,9 @@ from typing import NamedTuple
 IMAGE = re.compile(r"(?P<name>[a-z0-9][a-z0-9./_-]*:[\w.-]+)@sha256:[0-9a-f]{64}")
 PACKAGE = re.compile(r"(?P<name>[a-z0-9][a-z0-9+.-]+)=(?P<version>\d[\w.+~:-]*)")
 KEYWORD = re.compile(r"\s*(?P<keyword>[A-Za-z]+)(?=\s|$)")
-HEREDOC = re.compile(r"(?<!<)<<-?(?P<quote>[\"']?)(?P<end>[A-Za-z_]\w*)(?P=quote)(?=[\s;&|)]|$)")
+HEREDOC = re.compile(
+    r"(?<!<)<<(?P<dash>-?)(?P<quote>[\"']?)(?P<end>[A-Za-z_]\w*)(?P=quote)(?=[\s;&|)]|$)"
+)
 ESCAPE_DIRECTIVE = re.compile(r"#\s*escape\s*=", re.IGNORECASE)
 COMMAND = re.compile(r"[^;&|\n()]+")
 WORD = re.compile(r"\S+")
@@ -60,12 +62,13 @@ class Source:
                     break
         return body
 
-    def heredoc(self, end: str) -> str:
+    def heredoc(self, end: str, *, has_tabs: bool) -> str:
         body = ""
         while self.lines:
             line = self.line()
             body += without_continuation(line)
-            if line.strip() == end:
+            content = line.rstrip("\r\n")
+            if (content.lstrip("\t") if has_tabs else content) == end:
                 return body
         raise DockerfileError(f"the text that ends with {end} is not closed")
 
@@ -88,7 +91,11 @@ def instructions(dockerfile: str) -> list[Instruction]:
             raise DockerfileError(f"an instruction cannot be read: {body.strip()[:80]}")
         keyword = match["keyword"].upper()
         if keyword in {"ADD", "COPY", "RUN"}:
-            body += "".join([source.heredoc(end["end"]) for end in HEREDOC.finditer(body)])
+            texts = [
+                source.heredoc(match["end"], has_tabs=bool(match["dash"]))
+                for match in HEREDOC.finditer(body)
+            ]
+            body += "".join(texts)
         found.append(Instruction(keyword, start + match.end(), body[match.end() :]))
     return found
 
@@ -107,7 +114,8 @@ def installed(run: Instruction) -> tuple[list[Word], list[str]]:
         texts = [word.text for word in found]
         first = next((index for index, text in enumerate(texts) if text in INSTALLERS), None)
         if first is None or "install" not in texts[first:]:
-            skipped += [text for text in texts if "=" in text] if "apt" in command[0] else []
+            is_hidden = "apt" in command[0] and "install" in command[0]
+            skipped += [text for text in texts if "=" in text] if is_hidden else []
             continue
         previous = "install"
         for word in found[texts.index("install", first) + 1 :]:

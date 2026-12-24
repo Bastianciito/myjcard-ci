@@ -37,16 +37,18 @@ def path(tmp_path: Path) -> str:
 @pytest.mark.parametrize(
     ("arguments", "expected"),
     [
-        (("base", "-", "5"), "base|5|7|no|yes|yes"),
-        (("base", "-", "6"), "base|6|7|no|no|yes"),
-        (("base", "-", "8"), "base|8|7|no|no|no"),
-        (("removed", "-", "5"), "removed|5|7|no|no|yes"),
-        (("absent", "6", "-"), "absent|-|7|yes|no|no"),
-        (("absent", "7", "7"), "absent|7|7|no|no|yes"),
-        (("absent", "8", "7"), "absent|7|7|no|no|yes"),
-        (("renamed", "6", "3"), "renamed|3|7|yes|no|no"),
-        (("none", "1", "1"), "none|1||no|no|no"),
-        (("missing", "1", "1"), "missing|1||no|no|no"),
+        (("base", "-", "5"), "base|5|7|no|yes|yes|no"),
+        (("base", "-", "6"), "base|6|7|no|no|yes|no"),
+        (("base", "-", "8"), "base|8|7|no|no|no|no"),
+        (("removed", "-", "5"), "removed|5|7|no|no|yes|no"),
+        (("absent", "6", "-"), "absent|-|7|yes|no|no|no"),
+        (("absent", "6", "6"), "absent|6|7|yes|no|yes|yes"),
+        (("absent", "6", "7"), "absent|7|7|yes|no|yes|no"),
+        (("absent", "8", "7"), "absent|7|7|no|no|yes|yes"),
+        (("renamed", "6", "2"), "renamed|2|7|yes|no|yes|no"),
+        (("renamed", "6", "3"), "renamed|3|7|yes|no|no|no"),
+        (("none", "1", "2"), "none|2||no|no|no|no"),
+        (("missing", "1", "2"), "missing|2||no|no|no|no"),
     ],
 )
 def test_wp007_versions_are_compared_inside_the_base(

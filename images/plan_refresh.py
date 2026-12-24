@@ -36,6 +36,7 @@ class Versions(NamedTuple):
     is_newer_than_pin: bool
     is_fixed_in_base: bool
     is_candidate_fixed: bool
+    is_pin_fixed: bool
 
 
 class Refresh(NamedTuple):
@@ -150,7 +151,8 @@ def outcome(
         if versions.is_candidate_fixed and PACKAGE.fullmatch(pin):
             advice = f"pin `{pin}` where the final stage installs packages"
     else:
-        is_on_main = versions.is_candidate_fixed and versions.candidate == pinned
+        is_current_fixed = versions.is_candidate_fixed and versions.candidate == pinned
+        is_on_main = versions.is_pin_fixed or is_current_fixed
         is_in_change = versions.is_candidate_fixed and item.package in newer
         advice = f"the pin `{item.package}={pinned}` has no fixed version to move to"
     if is_on_main:
@@ -209,10 +211,12 @@ def main() -> int:
         file.write(summary(refresh, stage.skipped, is_release_open=is_release_open))
     if refresh.changes:
         fixed = {
-            item.identifier for item, text in refresh.outcomes.items() if text == FIXED_BY_CHANGE
+            f"{item.identifier} in {item.package}"
+            for item, text in refresh.outcomes.items()
+            if text == FIXED_BY_CHANGE
         }
         remaining = {
-            item.identifier
+            f"{item.identifier} in {item.package}"
             for item, text in refresh.outcomes.items()
             if text not in {FIXED_BY_CHANGE, FIXED_ON_MAIN}
         }
