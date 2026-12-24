@@ -187,6 +187,17 @@ def test_wp007_the_base_stays_when_the_pins_alone_fix_the_image(plan: Any) -> No
     assert result.plan["created"] == ""
 
 
+def test_wp007_the_pins_take_the_versions_of_the_base_that_is_kept(plan: Any) -> None:
+    other = Image(SAME.installed, {"libc6": 8, "zlib1g": 8})
+    result = plan(Registry(current=ARCHIVE, newest=other), report("libc6"))
+    assert result.plan["changes"] == [PACKAGE_CHANGE]
+
+
+def test_wp007_newer_pins_that_fix_nothing_are_not_proposed(plan: Any) -> None:
+    result = plan(Registry(current=Image({}, {"libc6": 7})), report("openssl"))
+    assert (result.code, result.plan) == (0, None)
+
+
 def test_wp007_an_older_version_is_never_proposed(plan: Any) -> None:
     registry = Registry(DOCKERFILE.replace("zlib1g=5", "zlib1g=9"), newest=PATCHED)
     assert plan(registry, report("openssl")).plan["changes"] == [BASE_CHANGE, PACKAGE_CHANGE]
