@@ -33,10 +33,11 @@ def zip_archive() -> bytes:
 
 def manifest(content: bytes, name: str, **options: str) -> dict[str, Any]:
     asset = {
-        "url": f"https://example.invalid/{{version}}/{name}",
+        "tag": "v1.2.3",
+        "url": f"https://example.invalid/{{tag}}/{{version}}/{name}",
         "sha256": hashlib.sha256(content).hexdigest(),
     }
-    return {"tool": {"version": "1.2.3", "assets": {"linux-x86_64": asset}, **options}}
+    return {"tool": {"assets": {"linux-x86_64": asset}, **options}}
 
 
 @pytest.mark.parametrize(
@@ -64,7 +65,7 @@ def test_wp007_tools_are_installed_from_each_archive_type(
     install("tool", tmp_path, manifest(content, name, **options), "linux-x86_64")
     assert (tmp_path / "tool").read_bytes() == BINARY
     assert (tmp_path / "tool").stat().st_mode & 0o777 == 0o755
-    assert urls == [f"https://example.invalid/1.2.3/{name}"]
+    assert urls == [f"https://example.invalid/v1.2.3/1.2.3/{name}"]
 
 
 def test_wp007_tool_with_another_hash_is_not_installed(
@@ -86,6 +87,7 @@ def test_wp007_unknown_tools_and_platforms_fail(tmp_path: Path) -> None:
 def test_wp007_every_tool_is_pinned_by_hash_for_the_runner_and_the_laptop() -> None:
     for name, tool in json.loads(MANIFEST.read_text()).items():
         assert {"linux-x86_64", "darwin-arm64"} <= tool["assets"].keys(), name
+        assert len({asset["tag"] for asset in tool["assets"].values()}) == 1, name
         for asset in tool["assets"].values():
             assert asset["url"].startswith("https://"), name
             assert re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]), name

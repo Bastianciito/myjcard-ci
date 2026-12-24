@@ -1,196 +1,218 @@
 {
   "actionlint": {
-    "version": "1.7.12",
     "binary": "actionlint",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/rhysd/actionlint/releases/download/v{version}/actionlint_{version}_linux_amd64.tar.gz",
+        "tag": "v1.7.12",
+        "url": "https://github.com/rhysd/actionlint/releases/download/{tag}/actionlint_{version}_linux_amd64.tar.gz",
         "sha256": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
       },
       "linux-arm64": {
-        "url": "https://github.com/rhysd/actionlint/releases/download/v{version}/actionlint_{version}_linux_arm64.tar.gz",
+        "tag": "v1.7.12",
+        "url": "https://github.com/rhysd/actionlint/releases/download/{tag}/actionlint_{version}_linux_arm64.tar.gz",
         "sha256": "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
       },
       "darwin-arm64": {
-        "url": "https://github.com/rhysd/actionlint/releases/download/v{version}/actionlint_{version}_darwin_arm64.tar.gz",
+        "tag": "v1.7.12",
+        "url": "https://github.com/rhysd/actionlint/releases/download/{tag}/actionlint_{version}_darwin_arm64.tar.gz",
         "sha256": "aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f"
       }
     }
   },
   "cosign": {
-    "version": "3.1.6",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign-linux-amd64",
+        "tag": "v3.1.6",
+        "url": "https://github.com/sigstore/cosign/releases/download/{tag}/cosign-linux-amd64",
         "sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
       },
       "linux-arm64": {
-        "url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign-linux-arm64",
+        "tag": "v3.1.6",
+        "url": "https://github.com/sigstore/cosign/releases/download/{tag}/cosign-linux-arm64",
         "sha256": "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334"
       },
       "darwin-arm64": {
-        "url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign-darwin-arm64",
+        "tag": "v3.1.6",
+        "url": "https://github.com/sigstore/cosign/releases/download/{tag}/cosign-darwin-arm64",
         "sha256": "0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba"
       }
     }
   },
   "crane": {
-    "version": "0.22.1",
     "binary": "crane",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/google/go-containerregistry/releases/download/v{version}/go-containerregistry_Linux_x86_64.tar.gz",
+        "tag": "v0.22.1",
+        "url": "https://github.com/google/go-containerregistry/releases/download/{tag}/go-containerregistry_Linux_x86_64.tar.gz",
         "sha256": "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"
       },
       "linux-arm64": {
-        "url": "https://github.com/google/go-containerregistry/releases/download/v{version}/go-containerregistry_Linux_arm64.tar.gz",
+        "tag": "v0.22.1",
+        "url": "https://github.com/google/go-containerregistry/releases/download/{tag}/go-containerregistry_Linux_arm64.tar.gz",
         "sha256": "898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110"
       },
       "darwin-arm64": {
-        "url": "https://github.com/google/go-containerregistry/releases/download/v{version}/go-containerregistry_Darwin_arm64.tar.gz",
+        "tag": "v0.22.1",
+        "url": "https://github.com/google/go-containerregistry/releases/download/{tag}/go-containerregistry_Darwin_arm64.tar.gz",
         "sha256": "2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb"
       }
     }
   },
   "gitleaks": {
-    "version": "8.30.1",
     "binary": "gitleaks",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_linux_x64.tar.gz",
+        "tag": "v8.30.1",
+        "url": "https://github.com/gitleaks/gitleaks/releases/download/{tag}/gitleaks_{version}_linux_x64.tar.gz",
         "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
       },
       "linux-arm64": {
-        "url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_linux_arm64.tar.gz",
+        "tag": "v8.30.1",
+        "url": "https://github.com/gitleaks/gitleaks/releases/download/{tag}/gitleaks_{version}_linux_arm64.tar.gz",
         "sha256": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
       },
       "darwin-arm64": {
-        "url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_darwin_arm64.tar.gz",
+        "tag": "v8.30.1",
+        "url": "https://github.com/gitleaks/gitleaks/releases/download/{tag}/gitleaks_{version}_darwin_arm64.tar.gz",
         "sha256": "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
       }
     }
   },
   "just": {
-    "version": "1.59.0",
     "binary": "just",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/casey/just/releases/download/{version}/just-{version}-x86_64-unknown-linux-musl.tar.gz",
+        "tag": "1.59.0",
+        "url": "https://github.com/casey/just/releases/download/{tag}/just-{version}-x86_64-unknown-linux-musl.tar.gz",
         "sha256": "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e"
       },
       "linux-arm64": {
-        "url": "https://github.com/casey/just/releases/download/{version}/just-{version}-aarch64-unknown-linux-musl.tar.gz",
+        "tag": "1.59.0",
+        "url": "https://github.com/casey/just/releases/download/{tag}/just-{version}-aarch64-unknown-linux-musl.tar.gz",
         "sha256": "23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d"
       },
       "darwin-arm64": {
-        "url": "https://github.com/casey/just/releases/download/{version}/just-{version}-aarch64-apple-darwin.tar.gz",
+        "tag": "1.59.0",
+        "url": "https://github.com/casey/just/releases/download/{tag}/just-{version}-aarch64-apple-darwin.tar.gz",
         "sha256": "6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d"
       }
     }
   },
   "osv-scanner": {
-    "version": "2.7.1",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_amd64",
+        "tag": "v2.7.1",
+        "url": "https://github.com/google/osv-scanner/releases/download/{tag}/osv-scanner_linux_amd64",
         "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
       },
       "linux-arm64": {
-        "url": "https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_arm64",
+        "tag": "v2.7.1",
+        "url": "https://github.com/google/osv-scanner/releases/download/{tag}/osv-scanner_linux_arm64",
         "sha256": "983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81"
       },
       "darwin-arm64": {
-        "url": "https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_darwin_arm64",
+        "tag": "v2.7.1",
+        "url": "https://github.com/google/osv-scanner/releases/download/{tag}/osv-scanner_darwin_arm64",
         "sha256": "b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3"
       }
     }
   },
   "syft": {
-    "version": "1.57.2",
     "binary": "syft",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_linux_amd64.tar.gz",
+        "tag": "v1.57.2",
+        "url": "https://github.com/anchore/syft/releases/download/{tag}/syft_{version}_linux_amd64.tar.gz",
         "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
       },
       "linux-arm64": {
-        "url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_linux_arm64.tar.gz",
+        "tag": "v1.57.2",
+        "url": "https://github.com/anchore/syft/releases/download/{tag}/syft_{version}_linux_arm64.tar.gz",
         "sha256": "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6"
       },
       "darwin-arm64": {
-        "url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_darwin_arm64.tar.gz",
+        "tag": "v1.57.2",
+        "url": "https://github.com/anchore/syft/releases/download/{tag}/syft_{version}_darwin_arm64.tar.gz",
         "sha256": "38afbcc03a9d9afac2d7572432fd2c435e051e03930582ea90f4710ffb515224"
       }
     }
   },
   "terraform": {
-    "version": "1.17.3",
     "binary": "terraform",
     "assets": {
       "linux-x86_64": {
+        "tag": "1.17.3",
         "url": "https://releases.hashicorp.com/terraform/{version}/terraform_{version}_linux_amd64.zip",
         "sha256": "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510"
       },
       "linux-arm64": {
+        "tag": "1.17.3",
         "url": "https://releases.hashicorp.com/terraform/{version}/terraform_{version}_linux_arm64.zip",
         "sha256": "f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db"
       },
       "darwin-arm64": {
+        "tag": "1.17.3",
         "url": "https://releases.hashicorp.com/terraform/{version}/terraform_{version}_darwin_arm64.zip",
         "sha256": "1ec818694f4905a016f34daf131ea6e8a058d1c8fb031eca3b63a19d1f22d184"
       }
     }
   },
   "tflint": {
-    "version": "0.66.0",
     "binary": "tflint",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/terraform-linters/tflint/releases/download/v{version}/tflint_linux_amd64.zip",
+        "tag": "v0.66.0",
+        "url": "https://github.com/terraform-linters/tflint/releases/download/{tag}/tflint_linux_amd64.zip",
         "sha256": "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e"
       },
       "linux-arm64": {
-        "url": "https://github.com/terraform-linters/tflint/releases/download/v{version}/tflint_linux_arm64.zip",
+        "tag": "v0.66.0",
+        "url": "https://github.com/terraform-linters/tflint/releases/download/{tag}/tflint_linux_arm64.zip",
         "sha256": "1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e"
       },
       "darwin-arm64": {
-        "url": "https://github.com/terraform-linters/tflint/releases/download/v{version}/tflint_darwin_arm64.zip",
+        "tag": "v0.66.0",
+        "url": "https://github.com/terraform-linters/tflint/releases/download/{tag}/tflint_darwin_arm64.zip",
         "sha256": "859b26af07ead7e65cee7eec9d050b2e2571dc28395b7a39191cae088cd67803"
       }
     }
   },
   "trivy": {
-    "version": "0.77.0",
     "binary": "trivy",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_Linux-64bit.tar.gz",
+        "tag": "v0.77.0",
+        "url": "https://github.com/aquasecurity/trivy/releases/download/{tag}/trivy_{version}_Linux-64bit.tar.gz",
         "sha256": "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
       },
       "linux-arm64": {
-        "url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_Linux-ARM64.tar.gz",
+        "tag": "v0.77.0",
+        "url": "https://github.com/aquasecurity/trivy/releases/download/{tag}/trivy_{version}_Linux-ARM64.tar.gz",
         "sha256": "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
       },
       "darwin-arm64": {
-        "url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_macOS-ARM64.tar.gz",
+        "tag": "v0.77.0",
+        "url": "https://github.com/aquasecurity/trivy/releases/download/{tag}/trivy_{version}_macOS-ARM64.tar.gz",
         "sha256": "83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5"
       }
     }
   },
   "uv": {
-    "version": "0.13.15",
     "binary": "uv",
     "assets": {
       "linux-x86_64": {
-        "url": "https://github.com/astral-sh/uv/releases/download/{version}/uv-x86_64-unknown-linux-gnu.tar.gz",
+        "tag": "0.13.15",
+        "url": "https://github.com/astral-sh/uv/releases/download/{tag}/uv-x86_64-unknown-linux-gnu.tar.gz",
         "sha256": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
       },
       "linux-arm64": {
-        "url": "https://github.com/astral-sh/uv/releases/download/{version}/uv-aarch64-unknown-linux-gnu.tar.gz",
+        "tag": "0.13.15",
+        "url": "https://github.com/astral-sh/uv/releases/download/{tag}/uv-aarch64-unknown-linux-gnu.tar.gz",
         "sha256": "9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767"
       },
       "darwin-arm64": {
-        "url": "https://github.com/astral-sh/uv/releases/download/{version}/uv-aarch64-apple-darwin.tar.gz",
+        "tag": "0.13.15",
+        "url": "https://github.com/astral-sh/uv/releases/download/{tag}/uv-aarch64-apple-darwin.tar.gz",
         "sha256": "fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21"
       }
     }
