@@ -52,12 +52,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           plan="$("$MYJCARD_CI/images/plan_refresh.py" \
-            "$RUNNER_TEMP/report.json" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$CONTEXT/Dockerfile")"
+            "$RUNNER_TEMP/report.json" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$CONTEXT/Dockerfile" \
+            "$GITHUB_STEP_SUMMARY")"
           echo "plan=$plan" >>"$GITHUB_OUTPUT"
 
   propose:
-    name: Propose the patched image
-    if: ${{ github.ref == 'refs/heads/main' && needs.scan.outputs.plan != '' }}
+    name: Keep the patch pull request up to date
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: scan
@@ -69,7 +70,7 @@ jobs:
         uses: $/setup
         with:
           group: none
-      - name: Open or replace the pull request
+      - name: Open, replace or close the pull request
         env:
           CONTEXT: ${{ inputs.context }}
           GH_TOKEN: ${{ github.token }}

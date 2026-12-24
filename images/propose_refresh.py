@@ -8,10 +8,20 @@ import subprocess
 import sys
 from typing import Any
 
+from dockerfile import IMAGE, PACKAGE, DockerfileError, replaced
+
 BRANCH = "image-refresh"
 TITLE = "fix(image): update the base image and system packages"
-BASE = re.compile(r"([a-z0-9][a-z0-9./_-]*:[\w.-]+)@sha256:[0-9a-f]{64}")
-PACKAGE = re.compile(r"([a-z0-9][a-z0-9+.-]+)=\d[\w.+~:-]*")
+BASE_AGE = """\
+If it is not known to be 7 days old, record the evidence and the decision for this image \
+before merging. The merge does not replace that record."""
+HOW_TO_MERGE = """\
+Merge only when the image check is green: it builds and scans exactly this change. \
+`release-please` then proposes the patch release that publishes the image.
+
+Do not add commits to this branch. The weekly run replaces it, \
+or closes this pull request when it is no longer the patch."""
+OUTDATED = "The weekly run closed this pull request because it is no longer the patch."
 VULNERABILITY = re.compile(r"[A-Z]+-[\w-]+")
 DATE = re.compile(r"\d{4}-\d\d-\d\d")
 
@@ -33,38 +43,35 @@ def updated(dockerfile: str, changes: list[dict[str, str]]) -> str:
     for change in changes:
         old, new = change["old"], change["new"]
         names = [
-            (before[1], after[1])
-            for pattern in (BASE, PACKAGE)
+            (before["name"], after["name"])
+            for pattern in (IMAGE, PACKAGE)
             if (before := pattern.fullmatch(old)) and (after := pattern.fullmatch(new))
         ]
         if len(names) != 1 or names[0][0] != names[0][1]:
             raise RefusedError(f"refusing to replace {old!r} with {new!r}")
-        dockerfile, count = re.subn(rf"(?<!\S){re.escape(old)}(?!\S)", new, dockerfile)
-        if count == 0:
-            raise RefusedError(f"{old} is not in the Dockerfile")
+        dockerfile = replaced(dockerfile, old, new)
     return dockerfile
 
 
 def description(plan: dict[str, Any]) -> str:
-    created, listed = plan["created"], plan["vulnerabilities"]
+    created, fixed, remaining = plan["created"], plan["fixed"], plan["remaining"]
     if created and not DATE.fullmatch(created):
         raise RefusedError("the creation date is not a date")
-    if not all(VULNERABILITY.fullmatch(identifier) for identifier in listed):
+    if not all(VULNERABILITY.fullmatch(identifier) for identifier in [*fixed, *remaining]):
         raise RefusedError("a vulnerability has an unexpected name")
-    changes = "\n".join(f"- `{c['old']}` to `{c['new']}`" for c in plan["changes"])
-    return f"""The published image has fixable HIGH or CRITICAL vulnerabilities:
-
-{", ".join(listed) or "See the log of the run."}
-
-{changes or "No pin changes. Building the image again installs the fixed packages."}
-
-- The newest base was built on {created or "an unknown date"}.
-- Merging it before it is 7 days old uses the exemption for security patches.
-- Merge only when the image check is green: it builds and scans exactly this change.
-- After the merge, `release-please` proposes the patch release that publishes the image.
-
-Do not add commits to this branch: the next weekly run replaces it.
-"""
+    if not plan["changes"] or not fixed:
+        raise RefusedError("the plan fixes nothing")
+    changes = "\n".join(f"- `{change['old']}` to `{change['new']}`" for change in plan["changes"])
+    text = [f"This change fixes these vulnerabilities of the published image: {', '.join(fixed)}."]
+    if remaining:
+        text += [f"It does not fix: {', '.join(remaining)}. The run says what to do."]
+    text += [changes]
+    if any(IMAGE.fullmatch(change["new"]) for change in plan["changes"]):
+        text += [
+            f"Its publisher says that the new base was built on {created or 'an unknown date'}."
+        ]
+        text += [BASE_AGE]
+    return "\n\n".join([*text, HOW_TO_MERGE])
 
 
 def push(repository: str, revision: str, path: str, dockerfile: str) -> None:
@@ -89,17 +96,32 @@ def push(repository: str, revision: str, path: str, dockerfile: str) -> None:
         api("POST", f"repos/{repository}/git/refs", {"ref": reference, "sha": commit["sha"]})
 
 
-def open_pull_request(repository: str, body: str) -> str:
+def main_revision(repository: str) -> str:
+    return str(api("GET", f"repos/{repository}/git/ref/heads/main")["object"]["sha"])
+
+
+def open_pull_requests(repository: str) -> list[int]:
     owner = repository.partition("/")[0]
     query = f"repos/{repository}/pulls?state=open&base=main&head={owner}:{BRANCH}"
-    existing = api("GET", query)
+    return [pull["number"] for pull in api("GET", query)]
+
+
+def publish_pull_request(repository: str, body: str) -> str:
+    existing = open_pull_requests(repository)
     if existing:
-        number = existing[0]["number"]
-        answer = api("PATCH", f"repos/{repository}/pulls/{number}", {"title": TITLE, "body": body})
+        update = {"title": TITLE, "body": body}
+        answer = api("PATCH", f"repos/{repository}/pulls/{existing[0]}", update)
     else:
         request = {"title": TITLE, "body": body, "head": BRANCH, "base": "main"}
         answer = api("POST", f"repos/{repository}/pulls", request)
     return str(answer["html_url"])
+
+
+def close_pull_requests(repository: str) -> None:
+    for number in open_pull_requests(repository):
+        update = {"body": OUTDATED, "state": "closed"}
+        api("PATCH", f"repos/{repository}/pulls/{number}", update)
+        sys.stdout.write(f"closed the pull request {number}, which is no longer the patch\n")
 
 
 def main() -> int:
@@ -108,16 +130,23 @@ def main() -> int:
         return 2
     repository, revision, path = sys.argv[1:]
     path = posixpath.normpath(path)
-    plan = json.loads(os.environ["PLAN"])
     try:
+        is_current = main_revision(repository) == revision
+        if not os.environ["PLAN"]:
+            if is_current:
+                close_pull_requests(repository)
+            return 0
+        if not is_current:
+            raise RefusedError("main has moved since this run started: start a new run")
+        plan = json.loads(os.environ["PLAN"])
         body = description(plan)
         file = api("GET", f"repos/{repository}/contents/{path}?ref={revision}")
         dockerfile = updated(base64.b64decode(file["content"]).decode(), plan["changes"])
-    except RefusedError as error:
+    except (DockerfileError, RefusedError) as error:
         sys.stderr.write(f"propose-refresh: {error}\n")
         return 1
     push(repository, revision, path, dockerfile)
-    sys.stdout.write(f"proposed {open_pull_request(repository, body)}\n")
+    sys.stdout.write(f"proposed {publish_pull_request(repository, body)}\n")
     return 0
 
 

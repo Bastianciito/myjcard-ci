@@ -1,78 +1,166 @@
 #!/usr/bin/env python3
+import argparse
 import base64
 import json
 import posixpath
 import re
 import subprocess
 import sys
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-IMAGE = re.compile(r"(?P<name>[a-z0-9][a-z0-9./_-]*:[\w.-]+)@(?P<digest>sha256:[0-9a-f]{64})")
-STAGE = re.compile(
-    r"FROM\s+(?:--platform=\S+\s+)?(?P<base>\S+)(?:\s+AS\s+(?P<alias>\S+))?\s*", re.IGNORECASE
-)
-PACKAGE = re.compile(r"(?<!\S)(?P<name>[a-z0-9][a-z0-9+.-]+)=(?P<version>\d[\w.+~:-]*)(?!\S)")
-CANDIDATE = re.compile(r"^(?P<name>\S+):\n(?:  .*\n)*?  Candidate: (?P<version>\S+)$", re.MULTILINE)
+from dockerfile import IMAGE, PACKAGE, DockerfileError, Stage, final_stage
+
+NAME = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+VERSION = re.compile(r"\d[\w.+~:-]*")
+IDENTIFIER = re.compile(r"[A-Z]+-[\w-]+")
 PLATFORM = "linux/amd64"
-LISTED_VULNERABILITIES = 50
+OLDEST_BUILD = date(2013, 1, 1)
+PACKAGE_VERSIONS = Path(__file__).with_name("package-versions.sh")
+
+
+class PlanError(Exception):
+    pass
+
+
+class Vulnerability(NamedTuple):
+    package: str
+    identifier: str
+    installed: str
+    fixed: str
+
+
+class Versions(NamedTuple):
+    candidate: str
+    is_newer_than_pin: bool
+    is_fixed_in_base: bool
+    is_candidate_fixed: bool
+
+
+class Refresh(NamedTuple):
+    changes: list[dict[str, str]]
+    created: str
+    outcomes: dict[Vulnerability, str]
+
+
+FIXED_BY_CHANGE = "fixed by the proposed change"
+FIXED_ON_MAIN = "already fixed on `main`"
+Found = dict[tuple[str, str], Versions]
 
 
 def run(*command: str) -> str:
     return subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout.decode()  # noqa: S603
 
 
-def final_image(dockerfile: str) -> tuple[str, str]:
-    stages: dict[str, tuple[str, str]] = {}
-    alias, base, body = "", "", ""
-    for line in dockerfile.splitlines():
-        stage = STAGE.fullmatch(line)
-        if stage is None:
-            body += f"{line}\n"
-            if base:
-                stages[alias] = (base, body)
+def system_vulnerabilities(report: dict[str, Any]) -> list[Vulnerability]:
+    found = set()
+    for result in report.get("Results") or []:
+        if result.get("Class") != "os-pkgs":
             continue
-        alias = (stage["alias"] or "").lower()
-        base, body = stages.get(stage["base"].lower(), (stage["base"], ""))
-        stages[alias] = (base, body)
-    return base, body
+        for entry in result.get("Vulnerabilities") or []:
+            vulnerability = Vulnerability(
+                entry["PkgName"],
+                entry["VulnerabilityID"],
+                entry["InstalledVersion"],
+                entry["FixedVersion"],
+            )
+            patterns = (NAME, IDENTIFIER, VERSION, VERSION)
+            if not all(p.fullmatch(v) for p, v in zip(patterns, vulnerability, strict=True)):
+                raise PlanError(f"the report holds an entry that cannot be read: {vulnerability}")
+            found.add(vulnerability)
+    return sorted(found)
 
 
-def newer_packages(image: str, pinned: dict[str, str]) -> list[dict[str, str]]:
-    script = 'apt-get update -qq >&2 && apt-cache policy "$@"'
+def available_versions(
+    image: str, pins: dict[str, str], vulnerabilities: list[Vulnerability]
+) -> Found:
+    wanted = sorted(
+        {(name, "-") for name in pins} | {(item.package, item.fixed) for item in vulnerabilities}
+    )
+    arguments = [part for name, fixed in wanted for part in (name, pins.get(name, "-"), fixed)]
     options = ["--rm", "--platform", PLATFORM, "--user", "0", "--entrypoint", "sh"]
-    policy = run("docker", "run", *options, image, "-c", script, "sh", *sorted(pinned))
-    found = {match["name"]: match["version"] for match in CANDIDATE.finditer(policy)}
-    return [
-        {"old": f"{name}={version}", "new": f"{name}={found[name]}"}
-        for name, version in sorted(pinned.items())
-        if found.get(name, "(none)") not in {version, "(none)"}
-    ]
+    script = PACKAGE_VERSIONS.read_text()
+    listing = run("docker", "run", *options, image, "-c", script, "sh", *arguments)
+    found = {}
+    for line in listing.splitlines():
+        name, fixed, candidate, *answers = line.split("|")
+        found[name, fixed] = Versions(candidate, *(answer == "yes" for answer in answers))
+    if sorted(found) != wanted:
+        raise PlanError(f"cannot read the packages of {image}")
+    return found
 
 
-def planned_changes(dockerfile: str) -> tuple[list[dict[str, str]], str]:
-    base, body = final_image(dockerfile)
-    pinned_base = IMAGE.fullmatch(base)
-    if pinned_base is None:
-        return [], ""
-    newest = f"{pinned_base['name']}@{run('crane', 'digest', pinned_base['name']).strip()}"
-    changes = [] if newest == base else [{"old": base, "new": newest}]
-    pinned = {match["name"]: match["version"] for match in PACKAGE.finditer(body)}
-    if pinned:
-        changes += newer_packages(newest, pinned)
-    config = json.loads(run("crane", "config", "--platform", PLATFORM, newest))
-    return changes, str(config.get("created", ""))[:10]
+def build_date(image: str) -> str:
+    config = json.loads(run("crane", "config", "--platform", PLATFORM, image))
+    try:
+        created = date.fromisoformat(str(config.get("created"))[:10])
+    except ValueError:
+        return ""
+    is_plausible = OLDEST_BUILD <= created <= datetime.now(UTC).date()
+    return created.isoformat() if is_plausible else ""
 
 
-def fixable(report: dict[str, Any]) -> tuple[list[str], bool]:
-    results = [result for result in report.get("Results") or [] if result.get("Vulnerabilities")]
-    identifiers = {
-        str(vulnerability["VulnerabilityID"])
-        for result in results
-        for vulnerability in result["Vulnerabilities"]
+def planned_refresh(stage: Stage, vulnerabilities: list[Vulnerability]) -> Refresh:
+    if not vulnerabilities:
+        return Refresh([], "", {})
+    base = stage.base.text
+    pins: dict[str, str] = {}
+    for pin in stage.pins:
+        name, _, version = pin.text.partition("=")
+        if pins.setdefault(name, version) != version:
+            raise PlanError(f"{name} is pinned to two versions")
+    tag = base.partition("@")[0]
+    newest = f"{tag}@{run('crane', 'digest', tag).strip()}"
+    if IMAGE.fullmatch(newest) is None:
+        raise PlanError(f"cannot read the newest digest of {tag}")
+    current = available_versions(base, pins, vulnerabilities)
+    latest = available_versions(newest, pins, vulnerabilities) if newest != base else current
+    is_base_needed = any(
+        item.package not in pins
+        and latest[item.package, item.fixed].is_fixed_in_base
+        and not current[item.package, item.fixed].is_fixed_in_base
+        for item in vulnerabilities
+    )
+    chosen = latest if is_base_needed else current
+    newer = {
+        name: chosen[name, "-"].candidate for name in pins if chosen[name, "-"].is_newer_than_pin
     }
-    has_system_packages = any(result.get("Class") == "os-pkgs" for result in results)
-    return sorted(identifiers)[:LISTED_VULNERABILITIES], has_system_packages
+    outcomes = {item: outcome(item, pins, newer, current, chosen) for item in vulnerabilities}
+    if FIXED_BY_CHANGE not in outcomes.values():
+        return Refresh([], "", outcomes)
+    changes = [{"old": base, "new": newest}] if is_base_needed else []
+    changes += [
+        {"old": f"{name}={pins[name]}", "new": f"{name}={version}"}
+        for name, version in sorted(newer.items())
+    ]
+    return Refresh(changes, build_date(newest) if is_base_needed else "", outcomes)
+
+
+def outcome(
+    item: Vulnerability, pins: dict[str, str], newer: dict[str, str], current: Found, chosen: Found
+) -> str:
+    versions = chosen[item.package, item.fixed]
+    pinned = pins.get(item.package)
+    if pinned is None:
+        is_on_main = current[item.package, item.fixed].is_fixed_in_base
+        is_in_change = versions.is_fixed_in_base
+        pin = f"{item.package}={versions.candidate}"
+        advice = "the distribution offers no fixed version for this base"
+        if versions.is_candidate_fixed and PACKAGE.fullmatch(pin):
+            advice = f"pin `{pin}` where the final stage installs packages"
+    else:
+        is_on_main = versions.is_candidate_fixed and versions.candidate == pinned
+        is_in_change = versions.is_candidate_fixed and item.package in newer
+        advice = f"the pin `{item.package}={pinned}` has no fixed version to move to"
+    if is_on_main:
+        return FIXED_ON_MAIN
+    return FIXED_BY_CHANGE if is_in_change else advice
+
+
+def table_row(item: Vulnerability, text: str) -> str:
+    cells = [f"`{item.package}`", item.identifier, f"`{item.installed}`", f"`{item.fixed}`", text]
+    return f"| {' | '.join(cells)} |"
 
 
 def has_release_pull_request(repository: str) -> bool:
@@ -81,23 +169,60 @@ def has_release_pull_request(repository: str) -> bool:
     return any(branch.startswith("release-please--") for branch in branches)
 
 
-def main() -> int:
-    if len(sys.argv) != 5:
-        sys.stderr.write("usage: images/plan_refresh.py REPORT REPOSITORY REVISION DOCKERFILE\n")
-        return 2
-    report, repository, revision, path = sys.argv[1:]
-    path = posixpath.normpath(path)
-    source = f"repos/{repository}/contents/{path}?ref={revision}"
-    dockerfile = base64.b64decode(run("gh", "api", source, "--jq", ".content")).decode()
-    changes, created = planned_changes(dockerfile)
-    vulnerabilities, has_system_packages = fixable(json.loads(Path(report).read_text()))
-    if not changes and has_release_pull_request(repository):
-        sys.stderr.write("plan-refresh: merge the open release pull request to publish the fix\n")
-    elif changes or has_system_packages:
-        plan = {"changes": changes, "created": created, "vulnerabilities": vulnerabilities}
-        sys.stdout.write(f"{json.dumps(plan)}\n")
+def summary(refresh: Refresh, skipped: list[str], *, is_release_open: bool) -> str:
+    lines = ["## Patch of the published image", ""]
+    if refresh.outcomes:
+        lines += ["| Package | Vulnerability | Installed | Fixed in | What to do |"]
+        lines += ["|---|---|---|---|---|"]
+        lines += [table_row(item, text) for item, text in refresh.outcomes.items()]
+        lines += [""]
+    if refresh.changes:
+        lines += ["A pull request proposes the change."]
     else:
-        sys.stderr.write("plan-refresh: a newer base or system package would not fix the image\n")
+        lines += ["No change of the base digest or of a pinned version fixes a system package."]
+    if FIXED_ON_MAIN in refresh.outcomes.values():
+        release = "Merge the open release pull request" if is_release_open else "Publish a release"
+        lines += [f"{release} to ship what is {FIXED_ON_MAIN}."]
+    if skipped:
+        listed = ", ".join(f"`{' '.join(pin.replace('`', '').split())}`" for pin in skipped)
+        lines += [f"These pins cannot be read and were not checked: {listed}."]
+    lines += ["Application packages and secrets are in the log of the scan, not here."]
+    return "\n".join([*lines, ""])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Plan the patch of a vulnerable published image.")
+    for name in ("report", "repository", "revision", "dockerfile", "summary"):
+        parser.add_argument(name)
+    arguments = parser.parse_args()
+    path = posixpath.normpath(arguments.dockerfile)
+    source = f"repos/{arguments.repository}/contents/{path}?ref={arguments.revision}"
+    try:
+        vulnerabilities = system_vulnerabilities(json.loads(Path(arguments.report).read_text()))
+        stage = final_stage(base64.b64decode(run("gh", "api", source, "--jq", ".content")).decode())
+        refresh = planned_refresh(stage, vulnerabilities)
+    except (DockerfileError, PlanError) as error:
+        sys.stderr.write(f"plan-refresh: {error}\n")
+        return 1
+    is_release_open = has_release_pull_request(arguments.repository)
+    with Path(arguments.summary).open("a") as file:
+        file.write(summary(refresh, stage.skipped, is_release_open=is_release_open))
+    if refresh.changes:
+        fixed = {
+            item.identifier for item, text in refresh.outcomes.items() if text == FIXED_BY_CHANGE
+        }
+        remaining = {
+            item.identifier
+            for item, text in refresh.outcomes.items()
+            if text not in {FIXED_BY_CHANGE, FIXED_ON_MAIN}
+        }
+        plan = {
+            "changes": refresh.changes,
+            "created": refresh.created,
+            "fixed": sorted(fixed),
+            "remaining": sorted(remaining),
+        }
+        sys.stdout.write(f"{json.dumps(plan)}\n")
     return 0
 
 

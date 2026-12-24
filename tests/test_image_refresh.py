@@ -1,10 +1,9 @@
 import base64
-import contextlib
 import importlib
-import io
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -13,44 +12,52 @@ from tests.support import ROOT
 OLD = f"sha256:{'0' * 64}"
 NEW = f"sha256:{'1' * 64}"
 TOOL = f"sha256:{'2' * 64}"
+MAIN = "0" * 40
+BUILT = "2026-12-19T01:02:03Z"
+RELEASE = "release-please--branches--main\n"
 DOCKERFILE = f"""\
 FROM ghcr.io/a/tool:1@{TOOL} AS tool
 FROM python:3.13-slim@{OLD} AS builder
 RUN apt-get install build-only=1.0
 FROM python:3.13-slim@{OLD} AS runtime
 RUN apt-get install --yes ffmpeg \\
-    libc6=2.41-12+deb13u5 \\
-    login.defs=1:4.17.4-2 \\
-    zlib1g=1.3
+    libc6=5 \\
+    zlib1g=5
 FROM runtime
-ENV UV_NO_CACHE=1 mode=copy
+ENV UV_NO_CACHE=1 libc6=5
 """
-POLICY = """\
-libc6:
-  Installed: 2.41-12+deb13u5
-  Candidate: 2.41-12+deb13u6
-  Version table:
-login.defs:
-  Installed: (none)
-  Candidate: 1:4.17.5-0+deb13u1
-zlib1g:
-  Installed: 1.3
-  Candidate: 1.3
-"""
+UNPINNED = f"FROM python:3.13-slim@{OLD}\nRUN apt-get install ffmpeg\n"
+BASE_CHANGE = {"old": f"python:3.13-slim@{OLD}", "new": f"python:3.13-slim@{NEW}"}
+PACKAGE_CHANGE = {"old": "libc6=5", "new": "libc6=7"}
 PLAN = {
-    "changes": [
-        {"old": f"python:3.13-slim@{OLD}", "new": f"python:3.13-slim@{NEW}"},
-        {"old": "libc6=2.41-12+deb13u5", "new": "libc6=2.41-12+deb13u6"},
-        {"old": "login.defs=1:4.17.4-2", "new": "login.defs=1:4.17.5-0+deb13u1"},
-    ],
+    "changes": [BASE_CHANGE, PACKAGE_CHANGE],
     "created": "2026-12-19",
-    "vulnerabilities": ["CVE-2026-1"],
+    "fixed": ["CVE-2026-1"],
+    "remaining": ["CVE-2026-2"],
 }
 
 
-def report(kind: str) -> str:
-    found = {"Class": kind, "Vulnerabilities": [{"VulnerabilityID": "CVE-2026-1"}]}
-    return json.dumps({"Results": [{"Class": "secret"}, found]})
+class Image(NamedTuple):
+    installed: dict[str, int]
+    candidates: dict[str, int]
+
+
+SAME = Image({"libc6": 5, "openssl": 5, "zlib1g": 5}, {"libc6": 5, "openssl": 5, "zlib1g": 5})
+PATCHED = Image({"libc6": 7, "openssl": 7, "zlib1g": 5}, {"libc6": 7, "openssl": 7, "zlib1g": 5})
+ARCHIVE = Image(SAME.installed, PATCHED.candidates)
+
+
+def report(*packages: str, kind: str = "os-pkgs", fixed: str = "6") -> dict[str, Any]:
+    found = [
+        {
+            "PkgName": package,
+            "VulnerabilityID": f"CVE-2026-{number}",
+            "InstalledVersion": "5",
+            "FixedVersion": fixed,
+        }
+        for number, package in enumerate(packages, start=1)
+    ]
+    return {"Results": [{"Class": "secret"}, {"Class": kind, "Vulnerabilities": found}]}
 
 
 @pytest.fixture
@@ -59,141 +66,276 @@ def images(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     return monkeypatch
 
 
-class Commands:
-    def __init__(self, dockerfile: str, digest: str, branches: str = "") -> None:
-        self.dockerfile, self.digest, self.branches = dockerfile, digest, branches
-        self.seen: list[tuple[str, ...]] = []
+class Registry:
+    def __init__(
+        self, dockerfile: str = DOCKERFILE, current: Image = SAME, newest: Image | None = None
+    ) -> None:
+        self.dockerfile = dockerfile
+        self.bases = {OLD: current} | ({NEW: newest} if newest else {})
+        self.created, self.branches = BUILT, ""
 
     def __call__(self, *command: str) -> str:
-        self.seen.append(command)
         if command[0] == "docker":
-            return POLICY
-        if command[0] == "gh":
-            is_pulls = "/pulls?" in command[2]
-            return (
-                self.branches if is_pulls else base64.b64encode(self.dockerfile.encode()).decode()
-            )
-        return (
-            f"{self.digest}\n" if command[1] == "digest" else '{"created": "2026-12-19T01:02:03Z"}'
-        )
+            script = command.index("-c")
+            _, digest = command[script - 1].split("@")
+            return self.versions(self.bases[digest], command[script + 3 :])
+        if command[0] == "crane":
+            answers = {
+                "digest": f"{list(self.bases)[-1]}\n",
+                "config": json.dumps({"created": self.created}),
+            }
+            return answers[command[1]]
+        if "/pulls?" in command[2]:
+            return self.branches
+        return base64.b64encode(self.dockerfile.encode()).decode()
+
+    @staticmethod
+    def versions(image: Image, arguments: tuple[str, ...]) -> str:
+        lines = ""
+        for name, pin, fixed in zip(*[iter(arguments)] * 3, strict=True):
+            candidate = image.candidates.get(name, 0)
+            answers = [
+                pin != "-" and candidate > int(pin),
+                fixed != "-" and image.installed.get(name, 0) >= int(fixed),
+                fixed != "-" and candidate >= int(fixed),
+            ]
+            words = "|".join("yes" if answer else "no" for answer in answers)
+            lines += f"{name}|{fixed}|{candidate or ''}|{words}\n"
+        return lines
 
 
-def plan(images: pytest.MonkeyPatch, directory: Path, commands: Commands, kind: str) -> int:
-    module = importlib.import_module("plan_refresh")
-    images.setattr(module, "run", commands)
-    (directory / "report.json").write_text(report(kind))
-    arguments = ["plan", str(directory / "report.json"), "a/b", "0" * 40, "./Dockerfile"]
-    images.setattr("sys.argv", arguments)
-    result: int = module.main()
-    return result
+class Planned(NamedTuple):
+    code: int
+    plan: dict[str, Any] | None
+    summary: str
 
 
-def test_wp007_the_final_base_and_its_packages_are_updated(
-    images: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    commands = Commands(DOCKERFILE, NEW)
-    assert plan(images, tmp_path, commands, "os-pkgs") == 0
-    assert json.loads(capsys.readouterr().out) == PLAN
-    docker = next(command for command in commands.seen if command[0] == "docker")
-    assert f"python:3.13-slim@{NEW}" in docker
-    assert docker[-3:] == ("libc6", "login.defs", "zlib1g")
+@pytest.fixture
+def plan(images: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Any:
+    def planned(registry: Registry, content: dict[str, Any]) -> Planned:
+        module = importlib.import_module("plan_refresh")
+        images.setattr(module, "run", registry)
+        file, summary = tmp_path / "report.json", tmp_path / "summary.md"
+        file.write_text(json.dumps(content))
+        summary.write_text("")
+        images.setattr("sys.argv", ["plan", str(file), "a/b", MAIN, "./Dockerfile", str(summary)])
+        code = module.main()
+        output = capsys.readouterr().out
+        return Planned(code, json.loads(output) if output else None, summary.read_text())
+
+    return planned
+
+
+def test_wp007_a_newer_base_and_newer_pins_are_proposed_when_they_fix_the_image(plan: Any) -> None:
+    result = plan(Registry(newest=PATCHED), report("openssl", "libc6", "zlib1g"))
+    assert result.plan == {
+        "changes": [BASE_CHANGE, PACKAGE_CHANGE],
+        "created": "2026-12-19",
+        "fixed": ["CVE-2026-1", "CVE-2026-2"],
+        "remaining": ["CVE-2026-3"],
+    }
+    assert "the pin `zlib1g=5` has no fixed version to move to" in result.summary
+
+
+def test_wp007_a_vulnerable_package_of_an_unchanged_base_opens_no_pull_request(plan: Any) -> None:
+    code, content, summary = plan(Registry(UNPINNED, ARCHIVE), report("openssl"))
+    assert (code, content) == (0, None)
+    assert "| `openssl` | CVE-2026-1 | `5` | `6` | pin `openssl=7` where" in summary
+    assert "No change of the base digest or of a pinned version fixes a system package" in summary
+    assert "Merge" not in summary
+
+
+def test_wp007_an_open_release_is_named_only_when_main_already_has_the_fix(plan: Any) -> None:
+    registry = Registry(UNPINNED, ARCHIVE)
+    registry.branches = RELEASE
+    assert "release pull request" not in plan(registry, report("openssl")).summary
+    registry = Registry(UNPINNED, PATCHED)
+    registry.branches = RELEASE
+    code, content, summary = plan(registry, report("openssl"))
+    assert (code, content) == (0, None)
+    assert "Merge the open release pull request to ship what is already fixed" in summary
+    pinned = Registry(DOCKERFILE.replace("libc6=5", "libc6=7"), PATCHED)
+    assert "Publish a release to ship" in plan(pinned, report("libc6")).summary
+
+
+def test_wp007_an_open_release_does_not_hide_a_change_that_fixes_the_image(plan: Any) -> None:
+    registry = Registry(newest=PATCHED)
+    registry.branches = RELEASE
+    assert plan(registry, report("openssl")).plan is not None
 
 
 @pytest.mark.parametrize(
-    ("kind", "branches", "expected"),
+    ("content", "advice"),
     [
-        ("os-pkgs", "", '"changes": []'),
-        ("os-pkgs", "release-please--branches--main\n", ""),
-        ("lang-pkgs", "", ""),
+        (report("openssl"), "the distribution offers no fixed version for this base"),
+        (report("absent"), "the distribution offers no fixed version for this base"),
+        (report("openssl", kind="lang-pkgs"), "Application packages and secrets are in the log"),
+        ({"Results": [{"Class": "secret", "Secrets": [{}]}]}, "Application packages and secrets"),
     ],
 )
-def test_wp007_a_rebuild_is_proposed_only_when_it_can_help(
-    images: pytest.MonkeyPatch, tmp_path: Path, kind: str, branches: str, expected: str
+def test_wp007_a_newer_base_that_fixes_nothing_is_not_proposed(
+    plan: Any, content: dict[str, Any], advice: str
 ) -> None:
-    commands = Commands(f"FROM a:1@{OLD}\nRUN apt-get install ffmpeg\n", OLD, branches)
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        assert plan(images, tmp_path, commands, kind) == 0
-    assert expected in output.getvalue()
-    assert bool(output.getvalue()) == bool(expected)
+    result = plan(Registry(UNPINNED, newest=SAME), content)
+    assert (result.code, result.plan) == (0, None)
+    assert advice in result.summary
+
+
+def test_wp007_the_base_stays_when_the_pins_alone_fix_the_image(plan: Any) -> None:
+    result = plan(Registry(current=ARCHIVE, newest=PATCHED), report("libc6"))
+    assert result.plan["changes"] == [PACKAGE_CHANGE]
+    assert result.plan["created"] == ""
+
+
+def test_wp007_an_older_version_is_never_proposed(plan: Any) -> None:
+    registry = Registry(DOCKERFILE.replace("zlib1g=5", "zlib1g=9"), newest=PATCHED)
+    assert plan(registry, report("openssl")).plan["changes"] == [BASE_CHANGE, PACKAGE_CHANGE]
+
+
+@pytest.mark.parametrize(
+    "created", ["0001-01-01T00:00:00Z", "1980-01-01T00:00:01Z", "9999-01-01", "@someone", None]
+)
+def test_wp007_an_implausible_build_date_is_unknown(plan: Any, created: str | None) -> None:
+    registry = Registry(newest=PATCHED)
+    registry.created = created  # type: ignore[assignment]
+    assert plan(registry, report("openssl")).plan["created"] == ""
+
+
+def test_wp007_a_build_date_in_the_future_is_unknown(plan: Any) -> None:
+    registry = Registry(newest=PATCHED)
+    registry.created = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert plan(registry, report("openssl")).plan["created"] == ""
+
+
+def test_wp007_pins_that_were_not_checked_are_reported(plan: Any) -> None:
+    dockerfile = f'{UNPINNED}RUN apt-get install "foo=1.0`"\n'
+    assert 'were not checked: `"foo=1.0"`.' in plan(Registry(dockerfile), report("openssl")).summary
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "content"),
+    [
+        (f"ARG B=python:3.13-slim@{OLD}\nFROM $B\n", report("openssl")),
+        (f"{UNPINNED}RUN apt-get install a1=1\nRUN apt-get install a1=2\n", report("openssl")),
+        (UNPINNED, report("--help")),
+        (UNPINNED, report("openssl", fixed="1 | @someone")),
+    ],
+)
+def test_wp007_what_the_planner_does_not_understand_is_an_error(
+    plan: Any, dockerfile: str, content: dict[str, Any]
+) -> None:
+    assert plan(Registry(dockerfile), content)[:2] == (1, None)
 
 
 class GitHub:
-    def __init__(self, *, has_branch: bool) -> None:
-        self.has_branch = has_branch
+    def __init__(self, *, has_pull: bool = False, main: str = MAIN) -> None:
+        self.has_pull, self.main = has_pull, main
         self.writes: dict[tuple[str, str], dict[str, Any]] = {}
 
     def __call__(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-        name = path.removeprefix("repos/a/b/").split("?")[0]
+        name, _, query = path.removeprefix("repos/a/b/").partition("?")
         if method != "GET":
             assert body is not None
             self.writes[method, name] = body
             return {"sha": f"new-{name}", "html_url": "https://example.invalid/1"}
+        if name == "pulls":
+            assert query == "state=open&base=main&head=a:image-refresh"
+            return [{"number": 7}] if self.has_pull else []
         return {
+            "git/ref/heads/main": {"object": {"sha": self.main}},
             "contents/Dockerfile": {"content": base64.b64encode(DOCKERFILE.encode()).decode()},
-            f"git/commits/{'0' * 40}": {"tree": {"sha": "base-tree"}},
+            f"git/commits/{MAIN}": {"tree": {"sha": "base-tree"}},
             "git/matching-refs/heads/image-refresh": [
                 {"ref": "refs/heads/image-refresh-old"},
-                *([{"ref": "refs/heads/image-refresh"}] if self.has_branch else []),
+                *([{"ref": "refs/heads/image-refresh"}] if self.has_pull else []),
             ],
-            "pulls": [{"number": 7}] if self.has_branch else [],
         }[name]
 
 
-def propose(images: pytest.MonkeyPatch, github: GitHub, content: dict[str, Any]) -> int:
+def propose(images: pytest.MonkeyPatch, github: GitHub, content: dict[str, Any] | None) -> int:
     module = importlib.import_module("propose_refresh")
     images.setattr(module, "api", github)
-    images.setenv("PLAN", json.dumps(content))
-    images.setattr("sys.argv", ["propose", "a/b", "0" * 40, "./Dockerfile"])
+    images.setenv("PLAN", json.dumps(content) if content else "")
+    images.setattr("sys.argv", ["propose", "a/b", MAIN, "./Dockerfile"])
     result: int = module.main()
     return result
 
 
-@pytest.mark.parametrize("has_branch", [False, True])
+@pytest.mark.parametrize("has_pull", [False, True])
 def test_wp007_the_patch_is_proposed_and_never_merged(
     images: pytest.MonkeyPatch,
-    has_branch: bool,  # noqa: FBT001
+    has_pull: bool,  # noqa: FBT001
 ) -> None:
-    github = GitHub(has_branch=has_branch)
+    github = GitHub(has_pull=has_pull)
     assert propose(images, github, PLAN) == 0
-    reference = ("PATCH", "git/refs/heads/image-refresh") if has_branch else ("POST", "git/refs")
-    pull = ("PATCH", "pulls/7") if has_branch else ("POST", "pulls")
+    reference = ("PATCH", "git/refs/heads/image-refresh") if has_pull else ("POST", "git/refs")
+    pull = ("PATCH", "pulls/7") if has_pull else ("POST", "pulls")
     assert list(github.writes) == [
         ("POST", "git/trees"),
         ("POST", "git/commits"),
         reference,
         pull,
     ]
+    assert github.writes[reference].get("force", False) is has_pull
     entry = github.writes["POST", "git/trees"]["tree"][0]
     assert entry["path"] == "Dockerfile"
-    assert entry["content"].count(f"python:3.13-slim@{NEW}") == 2
-    assert OLD not in entry["content"]
-    assert f"ghcr.io/a/tool:1@{TOOL}" in entry["content"]
-    assert (
-        "    libc6=2.41-12+deb13u6 \\\n    login.defs=1:4.17.5-0+deb13u1 \\\n" in entry["content"]
-    )
+    expected = DOCKERFILE.replace(f"python:3.13-slim@{OLD}", f"python:3.13-slim@{NEW}")
+    assert entry["content"] == expected.replace("    libc6=5", "    libc6=7")
     commit = github.writes["POST", "git/commits"]
     assert commit["message"].startswith("fix(image): ")
-    assert commit["parents"] == ["0" * 40]
-    assert "CVE-2026-1" in github.writes[pull]["body"]
+    assert commit["parents"] == [MAIN]
+    body = github.writes[pull]["body"]
+    assert "published image: CVE-2026-1." in body
+    assert "It does not fix: CVE-2026-2." in body
+    assert "built on 2026-12-19" in body
+    assert "The merge does not replace that record" in body
+
+
+def test_wp007_an_unknown_build_date_is_said(images: pytest.MonkeyPatch) -> None:
+    github = GitHub()
+    assert propose(images, github, PLAN | {"created": ""}) == 0
+    assert "built on an unknown date" in github.writes["POST", "pulls"]["body"]
+
+
+def test_wp007_a_pull_request_that_is_no_longer_the_patch_is_closed(
+    images: pytest.MonkeyPatch,
+) -> None:
+    github = GitHub(has_pull=True)
+    assert propose(images, github, None) == 0
+    assert list(github.writes) == [("PATCH", "pulls/7")]
+    assert github.writes["PATCH", "pulls/7"]["state"] == "closed"
+    assert "no longer the patch" in github.writes["PATCH", "pulls/7"]["body"]
+    without_pull = GitHub()
+    assert propose(images, without_pull, None) == 0
+    assert without_pull.writes == {}
+
+
+def test_wp007_a_run_of_an_older_main_changes_nothing(images: pytest.MonkeyPatch) -> None:
+    for content, code in ((PLAN, 1), (None, 0)):
+        github = GitHub(has_pull=True, main="1" * 40)
+        assert propose(images, github, content) == code
+        assert github.writes == {}
 
 
 @pytest.mark.parametrize(
     "content",
     [
-        {"changes": [{"old": f"python:3.13-slim@{OLD}", "new": f"evil:1@{NEW}"}]},
-        {"changes": [{"old": f"python:3.13-slim@{OLD}", "new": "python:3.13-slim"}]},
-        {"changes": [{"old": "libc6=2.41-12+deb13u5", "new": "other=1"}]},
-        {"changes": [{"old": "libc6=2.41-12+deb13u5", "new": "libc6=1;curl"}]},
+        {"changes": [BASE_CHANGE | {"new": f"evil:1@{NEW}"}]},
+        {"changes": [BASE_CHANGE | {"new": "python:3.13-slim"}]},
+        {"changes": [PACKAGE_CHANGE | {"new": "other=1"}]},
+        {"changes": [PACKAGE_CHANGE | {"new": "libc6=7;curl"}]},
         {"changes": [{"old": "RUN", "new": "RUN curl"}]},
         {"changes": [{"old": "absent=1", "new": "absent=2"}]},
-        {"vulnerabilities": ["@someone"]},
+        {"changes": []},
+        {"fixed": []},
+        {"fixed": ["@someone"]},
+        {"remaining": ["@someone"]},
         {"created": "today @someone"},
     ],
 )
 def test_wp007_a_plan_that_changes_anything_else_is_refused(
     images: pytest.MonkeyPatch, content: dict[str, Any]
 ) -> None:
-    github = GitHub(has_branch=False)
+    github = GitHub()
     assert propose(images, github, PLAN | content) == 1
     assert github.writes == {}
