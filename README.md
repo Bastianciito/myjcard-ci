@@ -97,21 +97,24 @@ Before the first release there is no published image, so the scan passes and say
 
 ### The patch of a vulnerable image
 
-When the published image has a fixable vulnerability, the weekly run opens one pull request, `fix(image): update the base image and system packages`, or replaces the one that is open. It changes only:
+The weekly run looks at each fixable HIGH or CRITICAL vulnerability of a system package and checks, in the base image itself, which change would fix it:
 
-- the digest of the base image of the final stage, to the newest one of the same tag;
-- the version of the system packages pinned as `name=version` in that stage.
+- the newest digest of the same tag, for the base image of the final stage;
+- the newest version of the distribution, for the packages that stage installs as `name=version`.
 
-If nothing is pinned to an old version, its commit is empty: building the image again installs the fixed packages. It is not opened when an open release pull request would already do that.
+**Only when such a change fixes at least one of them** does it open one pull request, `fix(image): update the base image and system packages`, or replace the one that is open. The new base is part of it only when the base is what fixes something.
 
-**It never merges.** The newest base can be less than 7 days old, and merging it is how a person approves that exemption. The steps are:
+Otherwise it opens nothing, and closes the pull request of an earlier run, because it is no longer the patch. The summary of the run lists every vulnerable system package with its installed and fixed versions and what to do, for example which version to pin. The run stays red until a release fixes the image.
+
+**It never merges.** The steps are:
 
 1. Read the vulnerabilities and the changes in the pull request.
-2. Select "Approve workflows to run" and wait for the image check, which builds and scans the change.
-3. Merge it. `release-please` then opens or updates its release pull request.
-4. Merge the release pull request. That publishes the patched image.
+2. If the new base is not known to be 7 days old, first record the evidence and the decision for that image. Merging does not replace that record.
+3. Select "Approve workflows to run" and wait for the image check, which builds and scans the change.
+4. Merge it. `release-please` then opens or updates its release pull request.
+5. Merge the release pull request. That publishes the patched image.
 
-It cannot fix a vulnerable application dependency, a file copied from another stage or a tag that its publisher no longer rebuilds. Renovate proposes the first two; the last one needs a new tag. The run stays red until a release fixes the image.
+To run it again after `main` has changed, start a new run: re-running an old one proposes nothing. It cannot fix a vulnerable application dependency or a file copied from another stage; those need an update of their own. It understands a Dockerfile whose final base is `name:tag@digest` and is based on Debian; anything else is an error.
 
 ### When a release fails
 
@@ -183,9 +186,11 @@ It fails on any comment, docstring or commented-out code in Python, shell, SQL, 
 
 It also looks for scripts that print the environment, configuration or secrets. That part is a safety net against mistakes: no list of commands is complete, and it reads the workflow files, not the scripts they call. Review is what stops a deliberate leak.
 
-## Renovate
+## Update policy
 
-[`default.json`](default.json) is the shared preset. A repository uses it with this `renovate.json`:
+**The update tool is pending a decision, so do not install any app for it.** No third-party app gets access to the private repositories, `myjcard-infra` and the umbrella: whoever can write there can deploy.
+
+[`default.json`](default.json) holds the policy as a Renovate preset. Nothing runs it yet. A repository would use it with this `renovate.json`:
 
 ```json
 {
@@ -201,8 +206,6 @@ It also looks for scripts that print the environment, configuration or secrets. 
 - `tools.json` and the images pinned in scripts are updated too. The hashes of Terraform are updated by hand, because it is not published on GitHub.
 - A registry that gives no date, such as `ghcr.io`, cannot prove the 7 days. Those updates wait on the Dependency Dashboard until someone selects them.
 
-It needs the [Renovate GitHub App](https://github.com/apps/renovate), installed only on the myjcard repositories. `GITHUB_TOKEN` is not enough, because it cannot change workflow files.
-
 ## Versions
 
 `release-please` keeps a release pull request open. Merging it creates the tag, the GitHub release and `CHANGELOG.md`. The first version is `v0.1.0`. While the version is `0.x`, a breaking change raises the minor number.
@@ -217,9 +220,8 @@ A workflow cannot change these. The owner sets them once per public repository:
 2. **Settings > Actions > General > Actions permissions**: "Require actions to be pinned to a full-length commit SHA".
 3. **Settings > Actions > General > Workflow permissions**: "Read repository contents and packages permissions", and "Allow GitHub Actions to create and approve pull requests" for `release-please` in this repository and in those that release an image.
 4. **Settings > Advanced Security**: secret scanning with push protection and Dependabot alerts on; CodeQL default setup off, because these workflows run CodeQL.
-5. **Settings > Rules > Rulesets**: protect `main`, require a pull request and require the checks of the gate and the image. **Without required checks no gate is binding**: a pull request can edit its own workflow and drop them.
+5. **Settings > Rules > Rulesets**: protect `main`, require a pull request and require the checks of the gate and the image. In this repository, also require "Pinned tools", the only job that installs some of the tools. **Without required checks no gate is binding**: a pull request can edit its own workflow and drop them.
 6. **Package settings > Change visibility > Public**, after the first image of each repository is published. Also check there that the package is linked to its repository.
-
 7. **Settings > Rules > Rulesets**, in this repository: a tag ruleset for `v*` that blocks updates and deletions, so a version always names the same commit.
 
 GitHub holds the checks of a pull request opened by `release-please` or the weekly run until someone with write access selects "Approve workflows to run".
