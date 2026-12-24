@@ -10,7 +10,7 @@ from pull_request import DATE, Change, Proposal, RefusedError, file_text, propos
 HASH = re.compile(r"[0-9a-f]{64}")
 HOW_TO_MERGE = """\
 GitHub and Docker Hub set these dates, not the publishers. \
-Merge only when every check is green: the checks install the Linux files of these tools.
+Merge only when every check is green: the checks install the x86-64 Linux files of these tools.
 
 Do not add commits to this branch. The weekly run replaces it, \
 or closes this pull request when nothing is left to update."""
