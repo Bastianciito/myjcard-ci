@@ -22,19 +22,19 @@
   "cosign": {
     "assets": {
       "linux-x86_64": {
-        "tag": "v3.1.6",
+        "tag": "v3.1.7",
         "url": "https://github.com/sigstore/cosign/releases/download/{tag}/cosign-linux-amd64",
-        "sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+        "sha256": "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"
       },
       "linux-arm64": {
-        "tag": "v3.1.6",
+        "tag": "v3.1.7",
         "url": "https://github.com/sigstore/cosign/releases/download/{tag}/cosign-linux-arm64",
-        "sha256": "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334"
+        "sha256": "c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977"
       },
       "darwin-arm64": {
-        "tag": "v3.1.6",
+        "tag": "v3.1.7",
         "url": "https://github.com/sigstore/cosign/releases/download/{tag}/cosign-darwin-arm64",
-        "sha256": "0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba"
+        "sha256": "b631fe3891235e5359c0564b789b958862b36cb16ef476954caac7e57c150522"
       }
     }
   },
@@ -82,38 +82,38 @@
     "binary": "just",
     "assets": {
       "linux-x86_64": {
-        "tag": "1.59.0",
+        "tag": "1.60.0",
         "url": "https://github.com/casey/just/releases/download/{tag}/just-{version}-x86_64-unknown-linux-musl.tar.gz",
-        "sha256": "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e"
+        "sha256": "c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131"
       },
       "linux-arm64": {
-        "tag": "1.59.0",
+        "tag": "1.60.0",
         "url": "https://github.com/casey/just/releases/download/{tag}/just-{version}-aarch64-unknown-linux-musl.tar.gz",
-        "sha256": "23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d"
+        "sha256": "0f87f3faa0b6de4316e75e599543d9011476299702015191ad085870466125ca"
       },
       "darwin-arm64": {
-        "tag": "1.59.0",
+        "tag": "1.60.0",
         "url": "https://github.com/casey/just/releases/download/{tag}/just-{version}-aarch64-apple-darwin.tar.gz",
-        "sha256": "6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d"
+        "sha256": "e106705404a9d8a6309378437503bc32d5e81c60afb194996ea8079f0936debd"
       }
     }
   },
   "osv-scanner": {
     "assets": {
       "linux-x86_64": {
-        "tag": "v2.7.1",
+        "tag": "v2.8.0",
         "url": "https://github.com/google/osv-scanner/releases/download/{tag}/osv-scanner_linux_amd64",
-        "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+        "sha256": "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
       },
       "linux-arm64": {
-        "tag": "v2.7.1",
+        "tag": "v2.8.0",
         "url": "https://github.com/google/osv-scanner/releases/download/{tag}/osv-scanner_linux_arm64",
-        "sha256": "983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81"
+        "sha256": "ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63"
       },
       "darwin-arm64": {
-        "tag": "v2.7.1",
+        "tag": "v2.8.0",
         "url": "https://github.com/google/osv-scanner/releases/download/{tag}/osv-scanner_darwin_arm64",
-        "sha256": "b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3"
+        "sha256": "43dae2cfd45e3ccddeef50218a098a89b35e6f72aad500b94095cea58fad3ee8"
       }
     }
   },
@@ -121,19 +121,19 @@
     "binary": "syft",
     "assets": {
       "linux-x86_64": {
-        "tag": "v1.57.2",
+        "tag": "v1.58.0",
         "url": "https://github.com/anchore/syft/releases/download/{tag}/syft_{version}_linux_amd64.tar.gz",
-        "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
+        "sha256": "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
       },
       "linux-arm64": {
-        "tag": "v1.57.2",
+        "tag": "v1.58.0",
         "url": "https://github.com/anchore/syft/releases/download/{tag}/syft_{version}_linux_arm64.tar.gz",
-        "sha256": "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6"
+        "sha256": "3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2"
       },
       "darwin-arm64": {
-        "tag": "v1.57.2",
+        "tag": "v1.58.0",
         "url": "https://github.com/anchore/syft/releases/download/{tag}/syft_{version}_darwin_arm64.tar.gz",
-        "sha256": "38afbcc03a9d9afac2d7572432fd2c435e051e03930582ea90f4710ffb515224"
+        "sha256": "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053"
       }
     }
   },
@@ -201,19 +201,19 @@
     "binary": "uv",
     "assets": {
       "linux-x86_64": {
-        "tag": "0.13.15",
+        "tag": "0.14.0",
         "url": "https://github.com/astral-sh/uv/releases/download/{tag}/uv-x86_64-unknown-linux-gnu.tar.gz",
-        "sha256": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+        "sha256": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
       },
       "linux-arm64": {
-        "tag": "0.13.15",
+        "tag": "0.14.0",
         "url": "https://github.com/astral-sh/uv/releases/download/{tag}/uv-aarch64-unknown-linux-gnu.tar.gz",
-        "sha256": "9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767"
+        "sha256": "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
       },
       "darwin-arm64": {
-        "tag": "0.13.15",
+        "tag": "0.14.0",
         "url": "https://github.com/astral-sh/uv/releases/download/{tag}/uv-aarch64-apple-darwin.tar.gz",
-        "sha256": "fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21"
+        "sha256": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
       }
     }
   }
